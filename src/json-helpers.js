@@ -19,7 +19,7 @@ export function isJSON(data) {
 			}
 		}
 		return false;
-	} catch (e) {
+	} catch {
 		return false;
 	}
 }
@@ -35,7 +35,7 @@ export function isJSONStr(string) {
 		const result = JSON.parse(string);
 		const type = Object.prototype.toString.call(result);
 		return type === '[object Object]' || type === '[object Array]';
-	} catch (err) {
+	} catch {
 		return false;
 	}
 }
@@ -53,7 +53,7 @@ export function attemptJSONRecovery(text, maxAttempts = 100) {
 	// First, try parsing as-is
 	try {
 		return JSON.parse(text);
-	} catch (e) {
+	} catch {
 		// Continue with recovery
 	}
 
@@ -114,7 +114,7 @@ export function attemptJSONRecovery(text, maxAttempts = 100) {
 				log.warn(`JSON response appears truncated (possibly hit maxOutputTokens limit). Recovered by adding closing characters.`);
 			}
 			return result;
-		} catch (e) {
+		} catch {
 			// Simple fix didn't work, continue with more aggressive recovery
 		}
 	}
@@ -162,7 +162,7 @@ export function attemptJSONRecovery(text, maxAttempts = 100) {
 					log.warn(`JSON response appears truncated (possibly hit maxOutputTokens limit). Recovered by removing ${i + 1} characters from the end.`);
 				}
 				return result;
-			} catch (e) {
+			} catch {
 				// Continue trying
 			}
 		}
@@ -190,7 +190,7 @@ export function attemptJSONRecovery(text, maxAttempts = 100) {
 					log.warn(`JSON response appears truncated (possibly hit maxOutputTokens limit). Recovered by adding closing characters.`);
 				}
 				return result;
-			} catch (e) {
+			} catch {
 				// Recovery failed, continue trying
 			}
 		}

@@ -27,8 +27,8 @@ const DEFAULT_IMAGE_MODEL = 'gemini-nano-banana-2.1';
 /**
  * Build a FRESH image-generation config. Gemini image models reject
  * safetySettings/temp/topK/topP/thinkingConfig, so this never spreads chatConfig.
- * @param {{ aspectRatio?: string|null, imageSize?: string|null, personGeneration?: string|null, includeText?: boolean }} defaults
- * @param {{ aspectRatio?: string, imageSize?: string, personGeneration?: string, includeText?: boolean }} [overrides]
+ * @param {{ aspectRatio?: string|null, imageSize?: string|null, personGeneration?: string|null, background?: string|null, task?: string|null, includeText?: boolean }} defaults
+ * @param {{ aspectRatio?: string, imageSize?: string, personGeneration?: string, background?: string, task?: string, includeText?: boolean }} [overrides]
  * @param {{ outputMimeType?: string }} [extra] - `outputMimeType` is Vertex-only
  * @returns {Record<string, any>}
  */
@@ -42,9 +42,14 @@ export function buildImageConfig(defaults, overrides = {}, { outputMimeType } = 
 	const aspectRatio = overrides.aspectRatio || defaults.aspectRatio;
 	const imageSize = overrides.imageSize || defaults.imageSize;
 	const personGeneration = overrides.personGeneration || defaults.personGeneration;
+	// @google/genai 3.8 ImageConfig fields; support depends on the model.
+	const background = overrides.background || defaults.background;
+	const task = overrides.task || defaults.task;
 	if (aspectRatio) imageConfig.aspectRatio = aspectRatio;
 	if (imageSize) imageConfig.imageSize = imageSize;
 	if (personGeneration) imageConfig.personGeneration = personGeneration;
+	if (background) imageConfig.background = background;
+	if (task) imageConfig.task = task;
 	if (outputMimeType) imageConfig.outputMimeType = outputMimeType;
 	if (Object.keys(imageConfig).length > 0) config.imageConfig = imageConfig;
 
@@ -74,7 +79,7 @@ export function parseImageResponse(result) {
 export default class ImageGenerator extends BaseGemini {
 
 	/**
-	 * @param {import('./types.d.ts').ImageGeneratorOptions} [options={}]
+	 * @param {import('../types.d.ts').ImageGeneratorOptions} [options={}]
 	 */
 	constructor(options = {}) {
 		if (options.modelName === undefined) {
@@ -88,6 +93,8 @@ export default class ImageGenerator extends BaseGemini {
 		this.aspectRatio = options.aspectRatio || null;
 		this.imageSize = options.imageSize || null;
 		this.personGeneration = options.personGeneration || null;
+		this.background = options.background || null;
+		this.task = options.task || null;
 		this.includeText = options.includeText ?? false;
 
 		log.debug(`ImageGenerator created with model: ${this.modelName}`);
@@ -124,14 +131,20 @@ export default class ImageGenerator extends BaseGemini {
 	 * Optionally accepts `inputImages` for image editing / multi-image composition.
 	 *
 	 * @param {string} prompt
-	 * @param {import('./types.d.ts').ImageGenerateOptions} [opts={}]
-	 * @returns {Promise<import('./types.d.ts').ImageGenerationResult>}
+	 * @param {import('../types.d.ts').ImageGenerateOptions} [opts={}]
+	 * @returns {Promise<import('../types.d.ts').ImageGenerationResult>}
 	 */
 	async generate(prompt, opts = {}) {
+		// The API rejects a request with no parts; fail before init or any upload.
+		if (prompt === '' && !(Array.isArray(opts.inputImages) && opts.inputImages.length > 0)) {
+			throw new Error('ImageGenerator.generate(): a prompt or inputImages is required (got an empty prompt and no inputImages).');
+		}
 		if (!this._initialized) await this.init();
 
+		// An empty prompt sends no text part: task 'UPSCALE' returns 400 when one is
+		// present (measured 2026-12-08, gemini-nano-banana-3 on the Gemini API).
 		/** @type {any[]} */
-		const parts = [{ text: prompt }];
+		const parts = prompt === '' ? [] : [{ text: prompt }];
 		/** @type {any[]} */
 		let uploaded = [];
 		if (Array.isArray(opts.inputImages)) {
@@ -186,7 +199,7 @@ export default class ImageGenerator extends BaseGemini {
 	/**
 	 * Convenience: write one or all images to disk.
 	 * If multiple images, suffixes with `_N` before extension.
-	 * @param {import('./types.d.ts').ImageGenerationResult} result
+	 * @param {import('../types.d.ts').ImageGenerationResult} result
 	 * @param {string} filePath
 	 * @returns {string[]} Written file paths
 	 */

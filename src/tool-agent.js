@@ -8,9 +8,9 @@ import BaseGemini from './base.js';
 import log from './logger.js';
 
 /**
- * @typedef {import('./types').ToolAgentOptions} ToolAgentOptions
- * @typedef {import('./types').AgentResponse} AgentResponse
- * @typedef {import('./types').AgentStreamEvent} AgentStreamEvent
+ * @typedef {import('../types').ToolAgentOptions} ToolAgentOptions
+ * @typedef {import('../types').AgentResponse} AgentResponse
+ * @typedef {import('../types').AgentStreamEvent} AgentStreamEvent
  */
 
 /**
@@ -108,9 +108,10 @@ class ToolAgent extends BaseGemini {
 			: this.parallelToolCalls;
 
 		// ── Tool loop config ──
-		this.maxToolRounds = options.maxToolRounds || 10;
+		this.maxToolRounds = options.maxToolRounds ?? 10;
 		this.onToolCall = options.onToolCall || null;
 		this.onBeforeExecution = options.onBeforeExecution || null;
+		this.onToolResult = options.onToolResult || null;
 		this.writeDir = options.writeDir || null;
 		this._stopped = false;
 
@@ -132,7 +133,7 @@ class ToolAgent extends BaseGemini {
 	 * @param {string} message - The user's message
 	 * @param {Object} [opts={}] - Per-message options
 	 * @param {Record<string, string>} [opts.labels] - Per-message billing labels
-	 * @param {import('./types').FileInput|import('./types').FileInput[]} [opts.files] - Files sent after the message (strict)
+	 * @param {import('../types').FileInput|import('../types').FileInput[]} [opts.files] - Files sent after the message (strict)
 	 * @returns {Promise<AgentResponse>} Response with text, toolCalls, and usage
 	 */
 	async chat(message, opts = {}) {
@@ -158,33 +159,7 @@ class ToolAgent extends BaseGemini {
 			if (!functionCalls || functionCalls.length === 0) break;
 
 			const tasks = functionCalls.map(call => async () => {
-				// Fire onToolCall callback
-				if (this.onToolCall) {
-					try { this.onToolCall(call.name, call.args); }
-					catch (e) { log.warn(`onToolCall callback error: ${e.message}`); }
-				}
-
-				// Check onBeforeExecution gate
-				if (this.onBeforeExecution) {
-					try {
-						const allowed = await this.onBeforeExecution(call.name, call.args);
-						if (allowed === false) {
-							const result = { error: 'Execution denied by onBeforeExecution callback' };
-							return { id: call.id, name: call.name, args: call.args, result };
-						}
-					} catch (e) {
-						log.warn(`onBeforeExecution callback error: ${e.message}`);
-					}
-				}
-
-				let result;
-				try {
-					result = await this.toolExecutor(call.name, call.args);
-				} catch (err) {
-					log.warn(`Tool ${call.name} failed: ${err.message}`);
-					result = { error: err.message };
-				}
-
+				const result = await this._runToolCall(call.name, call.args);
 				return { id: call.id, name: call.name, args: call.args, result };
 			});
 
@@ -205,10 +180,17 @@ class ToolAgent extends BaseGemini {
 			this._accumulateUsage(response);
 		}
 
+		// The loop also ends at maxToolRounds. Warn only when the model still
+		// wanted tools; a final text answer at the limit is a complete reply.
+		const hitLimit = !this._stopped && (response.functionCalls?.length ?? 0) > 0;
+		if (hitLimit) log.warn(`ToolAgent: max tool rounds (${this.maxToolRounds}) reached with tool calls pending`);
+
 		return {
-			text: response.text || '',
+			// Not response.text: the SDK getter console.warns when functionCall parts remain.
+			text: this._chunkTextParts(response).join(''),
 			toolCalls: allToolCalls,
-			usage: this.getLastUsage()
+			usage: this.getLastUsage(),
+			...(hitLimit && { warning: 'Max tool rounds reached' })
 		};
 	}
 
@@ -247,22 +229,9 @@ class ToolAgent extends BaseGemini {
 		for (let round = 0; round < this.maxToolRounds; round++) {
 			if (this._stopped) break;
 
-			const functionCalls = [];
-			const usage = this._streamUsage();
-
-			// Consume the stream. Text and function calls are NOT mutually exclusive
-			// per chunk — Gemini routinely emits a preamble in the same chunk as the
-			// functionCall part — so these are independent ifs, not an else-if.
-			for await (const chunk of streamResponse) {
-				usage.track(chunk);
-				if (chunk.functionCalls) functionCalls.push(...chunk.functionCalls);
-				for (const text of this._chunkTextParts(chunk)) {
-					fullText += text;
-					yield { type: 'text', text };
-				}
-			}
-
-			usage.commit();
+			const { text, functionCalls } = yield* this._streamRound(streamResponse);
+			streamResponse = null;
+			fullText += text;
 
 			// No tool calls — we're done
 			if (functionCalls.length === 0) {
@@ -283,32 +252,7 @@ class ToolAgent extends BaseGemini {
 
 					yield { type: 'tool_call', toolName: call.name, args: call.args };
 
-					if (this.onToolCall) {
-						try { this.onToolCall(call.name, call.args); }
-						catch (e) { log.warn(`onToolCall callback error: ${e.message}`); }
-					}
-
-					let denied = false;
-					if (this.onBeforeExecution) {
-						try {
-							const allowed = await this.onBeforeExecution(call.name, call.args);
-							if (allowed === false) denied = true;
-						} catch (e) {
-							log.warn(`onBeforeExecution callback error: ${e.message}`);
-						}
-					}
-
-					let result;
-					if (denied) {
-						result = { error: 'Execution denied by onBeforeExecution callback' };
-					} else {
-						try {
-							result = await this.toolExecutor(call.name, call.args);
-						} catch (err) {
-							log.warn(`Tool ${call.name} failed: ${err.message}`);
-							result = { error: err.message };
-						}
-					}
+					const result = await this._runToolCall(call.name, call.args);
 
 					allToolCalls.push({ name: call.name, args: call.args, result });
 					yield { type: 'tool_result', toolName: call.name, result };
@@ -322,33 +266,7 @@ class ToolAgent extends BaseGemini {
 				}
 
 				const tasks = functionCalls.map(call => async () => {
-					if (this.onToolCall) {
-						try { this.onToolCall(call.name, call.args); }
-						catch (e) { log.warn(`onToolCall callback error: ${e.message}`); }
-					}
-
-					let denied = false;
-					if (this.onBeforeExecution) {
-						try {
-							const allowed = await this.onBeforeExecution(call.name, call.args);
-							if (allowed === false) denied = true;
-						} catch (e) {
-							log.warn(`onBeforeExecution callback error: ${e.message}`);
-						}
-					}
-
-					let result;
-					if (denied) {
-						result = { error: 'Execution denied by onBeforeExecution callback' };
-					} else {
-						try {
-							result = await this.toolExecutor(call.name, call.args);
-						} catch (err) {
-							log.warn(`Tool ${call.name} failed: ${err.message}`);
-							result = { error: err.message };
-						}
-					}
-
+					const result = await this._runToolCall(call.name, call.args);
 					return { id: call.id, name: call.name, args: call.args, result };
 				});
 
@@ -379,13 +297,94 @@ class ToolAgent extends BaseGemini {
 			}));
 		}
 
-		// Max rounds reached or stopped
+		// The loop can exit with a sent-but-unread stream (round limit, or stop()
+		// after the send). Read it like any round: the SDK records the turn only
+		// once the stream is consumed, and its text and usage belong to this turn.
+		let pendingCalls = false;
+		if (streamResponse) {
+			const { text, functionCalls } = yield* this._streamRound(streamResponse);
+			fullText += text;
+			pendingCalls = functionCalls.length > 0;
+		}
+
+		// Stopped, or maxToolRounds reached. At the limit, warn only when the
+		// model still wanted tools; a final text answer is a complete reply.
+		let warning = null;
+		if (this._stopped) warning = 'Agent was stopped';
+		else if (pendingCalls) {
+			warning = 'Max tool rounds reached';
+			log.warn(`ToolAgent: max tool rounds (${this.maxToolRounds}) reached with tool calls pending`);
+		}
+
 		yield {
 			type: 'done',
 			fullText,
 			usage: this.getLastUsage(),
-			warning: this._stopped ? 'Agent was stopped' : 'Max tool rounds reached'
+			...(warning && { warning })
 		};
+	}
+
+	// ── Tool Call Lifecycle ─────────────────────────────────────────────────
+
+	/**
+	 * Runs one tool call through the lifecycle every path shares:
+	 * 1. `onToolCall(name, args)` — notify only; not awaited, errors logged.
+	 * 2. `onBeforeExecution(name, args)` — gate; `false` or a throw denies.
+	 * 3. `toolExecutor(name, args)` — skipped on denial; a throw becomes `{ error }`.
+	 * 4. `onToolResult(name, args, result)` — after the run or the denial; not awaited, errors logged.
+	 * @private
+	 * @param {string} name
+	 * @param {Record<string, any>} args
+	 * @returns {Promise<any>} The tool result (or the denied / error result)
+	 */
+	async _runToolCall(name, args) {
+		this._notify('onToolCall', this.onToolCall, name, args);
+
+		let denied = false;
+		if (this.onBeforeExecution) {
+			// A throwing gate is a denial: an approval check that fails must not run the tool.
+			try {
+				denied = (await this.onBeforeExecution(name, args)) === false;
+			} catch (e) {
+				log.warn(`onBeforeExecution callback error, denying ${name}: ${e.message}`);
+				denied = true;
+			}
+		}
+
+		let result;
+		if (denied) {
+			result = { error: 'Execution denied by onBeforeExecution callback' };
+		} else {
+			try {
+				result = await this.toolExecutor(name, args);
+			} catch (err) {
+				log.warn(`Tool ${name} failed: ${err.message}`);
+				result = { error: err.message };
+			}
+		}
+
+		this._notify('onToolResult', this.onToolResult, name, args, result);
+		return result;
+	}
+
+	/**
+	 * Calls a notify-only hook. Neither a sync throw nor an async rejection
+	 * reaches the agent loop; both are logged at warn.
+	 * @private
+	 * @param {string} label - Hook name for the log line
+	 * @param {Function|null} fn
+	 * @param {...any} args
+	 */
+	_notify(label, fn, ...args) {
+		if (!fn) return;
+		try {
+			const ret = fn(...args);
+			if (ret && typeof ret.then === 'function') {
+				ret.then(undefined, (e) => log.warn(`${label} callback error: ${e?.message ?? e}`));
+			}
+		} catch (e) {
+			log.warn(`${label} callback error: ${e.message}`);
+		}
 	}
 	// ── Stop ────────────────────────────────────────────────────────────────
 

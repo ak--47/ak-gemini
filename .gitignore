@@ -12,7 +12,15 @@ env.yaml
 .env
 env.yaml
 schema.json
-scratch*
+# ./scratch: persistent, gitignored throwaway probes and repros (./tmp gets purged)
+/scratch/
+scratch*.mjs
 coverage/*
 !coverage/.gitkeep
 .code-agent*
+# ./plans is local-only (added by /setup-planning)
+/plans/
+
+# Claude Code runtime state
+.claude/scheduled_tasks.lock
+.claude/settings.local.json

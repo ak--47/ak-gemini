@@ -1,3 +1,6 @@
+// ak-gemini type definitions.
+// Docs for coding agents using this package: node_modules/ak-gemini/docs/consumer/README.md
+
 import type { ThinkingLevel, HarmCategory, HarmBlockThreshold } from '@google/genai';
 
 export { ThinkingLevel, HarmCategory, HarmBlockThreshold };
@@ -29,6 +32,8 @@ export interface ModelPricing {
   inputAbove200k?: number;
   outputAbove200k?: number;
   cachedInputAbove200k?: number;
+  /** Promotional rates, applied up to and including `until` (YYYY-MM-DD, end of day UTC). */
+  intro?: { input: number; output: number; cachedInput?: number; until: string };
 }
 
 /** ModelPricing decorated with the tier threshold and the table's verification date. */
@@ -37,6 +42,8 @@ export interface ResolvedPricing extends ModelPricing {
   tierThreshold: number;
   /** ISO date the pricing table was last verified against Google's pricing page. */
   asOf: string;
+  /** Set while an `intro` window is active (the base rates above are then the promo rates). */
+  introUntil?: string;
 }
 
 export interface SafetySetting {
@@ -90,6 +97,7 @@ export interface ResponseMetadata {
   groundingMetadata?: GroundingMetadata | null;
   modelStatus?: string | null;
   trafficType?: string | null;
+  serviceTier?: string | null;
 }
 
 export interface UsageData {
@@ -109,11 +117,11 @@ export interface UsageData {
   cachedTokens?: number;
   /** CUMULATIVE total tokens across all retry attempts (includes thoughtsTokens) */
   totalTokens: number;
-  /** Number of attempts (1 = first try success, 2+ = retries needed) */
+  /** API round-trips. Transformer: send attempts (2+ = retries). Agents: model rounds in the turn. */
   attempts: number;
-  /** Actual model that responded (e.g., 'gemini-3.7-flash-001') */
+  /** Actual model that responded (e.g., 'gemini-3.8-flash-001') */
   modelVersion: string | null;
-  /** Model you requested (e.g., 'gemini-3.7-flash') */
+  /** Model you requested (e.g., 'gemini-3.8-flash') */
   requestedModel: string;
   timestamp: number;
   groundingMetadata?: GroundingMetadata | null;
@@ -121,6 +129,8 @@ export interface UsageData {
   modelStatus?: string | null;
   /** Billing traffic type from `usageMetadata.trafficType` (e.g. 'ON_DEMAND', 'PROVISIONED_THROUGHPUT'). Last round's value. */
   trafficType?: string | null;
+  /** Service tier that served the call, from `usageMetadata.serviceTier` (e.g. 'standard', 'flex', 'priority'). Gemini API only; null on Vertex. Last round's value. */
+  serviceTier?: string | null;
   /**
    * Estimated USD cost from MODEL_PRICING (input + cached input + output + thoughts).
    * `null` means the model's pricing is UNKNOWN — it does NOT mean the call was free.
@@ -192,11 +202,11 @@ export interface CacheConfig {
   displayName?: string;
   /** Content to cache */
   contents?: any[];
-  /** System instruction to cache (defaults to instance systemPrompt) */
+  /** System instruction to cache (defaults to the instance's request-time system instruction, e.g. CodeAgent's built prompt; falls back to systemPrompt) */
   systemInstruction?: string;
-  /** Tools to cache */
+  /** Tools to cache (defaults to the instance's tools, including the grounding tool) */
   tools?: any[];
-  /** Tool configuration to cache */
+  /** Tool configuration to cache (defaults to the instance's toolConfig) */
   toolConfig?: any;
 }
 
@@ -238,11 +248,11 @@ export interface BaseGeminiOptions {
   effort?: EffortLevel | null;
   /** Maximum output tokens (default: 50000, null removes limit) */
   maxOutputTokens?: number | null;
-  /** Sampling temperature (shorthand for chatConfig.temperature; wins over chatConfig) */
+  /** Sampling temperature (default 0.7; shorthand for chatConfig.temperature; wins over chatConfig) */
   temperature?: number;
-  /** Nucleus sampling (shorthand for chatConfig.topP; wins over chatConfig) */
+  /** Nucleus sampling (default 0.95; shorthand for chatConfig.topP; wins over chatConfig) */
   topP?: number;
-  /** Top-k sampling (shorthand for chatConfig.topK; wins over chatConfig) */
+  /** Top-k sampling (default 64; shorthand for chatConfig.topK; wins over chatConfig) */
   topK?: number;
   /** Log level (default: based on NODE_ENV) */
   logLevel?: LogLevel;
@@ -269,7 +279,7 @@ export interface BaseGeminiOptions {
   /** Authentication options for Vertex AI */
   googleAuthOptions?: GoogleAuthOptions;
 
-  /** Billing labels for cost segmentation (Vertex AI and Gemini API) */
+  /** Billing labels for cost segmentation. Vertex AI only: the Gemini API rejects labels (400), so ak-gemini does not send them there. */
   labels?: Record<string, string>;
 
   /** Enable Google Search grounding (WARNING: Gemini 3+ bills $14 per 1k search queries after 5k free/month; 2.5 bills $35 per 1k prompts) */
@@ -277,12 +287,12 @@ export interface BaseGeminiOptions {
   /** Google Search grounding configuration (searchTypes, excludeDomains, timeRangeFilter) */
   groundingConfig?: Record<string, any>;
 
-  /** Cached content resource name to use for this session */
+  /** Cached content resource name to use for this session. While attached, requests omit systemInstruction, tools and toolConfig (the API rejects them alongside a cache); create the cache with createCache() so it carries them. */
   cachedContent?: string;
 
-  /** Max retry attempts for 429 RESOURCE_EXHAUSTED errors (default: 5) */
+  /** Max retry attempts for 429 RESOURCE_EXHAUSTED and 503 UNAVAILABLE errors (default: 5) */
   resourceExhaustedRetries?: number;
-  /** Initial backoff delay in ms for 429 retries, doubles each attempt (default: 1000) */
+  /** Initial backoff delay in ms for 429/503 retries, doubles each attempt (default: 1000) */
   resourceExhaustedDelay?: number;
 
   /** Run models.list() health check during init() (default: false) */
@@ -353,7 +363,7 @@ export interface EmbeddingOptions extends BaseGeminiOptions {
   title?: string;
   /** Output dimensionality for the embedding vector */
   outputDimensionality?: number;
-  /** Whether to auto-truncate long inputs (default: true) */
+  /** Whether to auto-truncate long inputs (default: true). Vertex AI only; ignored with a warning on the Gemini API. */
   autoTruncate?: boolean;
 }
 
@@ -375,17 +385,31 @@ export interface EmbeddingResult {
 
 // ── ImageGenerator ───────────────────────────────────────────────────────────
 
-export type ImageAspectRatio = '1:1' | '2:3' | '3:2' | '3:4' | '4:3' | '9:16' | '16:9' | '21:9';
-export type ImageSize = '1K' | '2K' | '4K';
+/** Values documented by @google/genai 3.8. Support depends on the model; ak-gemini does not validate. */
+export type ImageAspectRatio = '1:1' | '1:4' | '4:1' | '1:8' | '8:1' | '2:3' | '3:2' | '3:4' | '4:3' | '4:5' | '5:4' | '9:16' | '16:9' | '21:9';
+/** `512`, `1K`-`8K`, or custom `<width>x<height>` pixels (custom sizes cannot be combined with `aspectRatio`). Support depends on the model. */
+export type ImageSize = '512' | '1K' | '2K' | '4K' | '8K' | `${number}x${number}`;
+/** `ImageConfig.background` (@google/genai 3.8). `TRANSPARENT` needs PNG output. */
+export type ImageBackground = 'AUTO' | 'TRANSPARENT' | 'OPAQUE';
+/**
+ * `ImageConfig.task` (@google/genai 3.8). Model-dependent. `UPSCALE` returns one image per input image at
+ * `imageSize` (2K/4K/8K) and rejects a text part: call `generate('', { inputImages })`. `SVG_LAYERING`
+ * returns an `image/svg+xml` image followed by a PNG.
+ */
+export type ImageTask = 'UPSCALE' | 'SVG_LAYERING';
 export type PersonGeneration = 'ALLOW_ALL' | 'ALLOW_ADULT' | 'ALLOW_NONE';
 
 export interface ImageGeneratorOptions extends BaseGeminiOptions {
   /** Default aspect ratio for generated images */
   aspectRatio?: ImageAspectRatio;
-  /** Default output resolution (1K/2K/4K) */
+  /** Default output resolution (see ImageSize; support depends on the model) */
   imageSize?: ImageSize;
   /** Default people-generation policy */
   personGeneration?: PersonGeneration;
+  /** Default background mode. Model-dependent: on 2026-12-08 only gemini-nano-banana-3 on the Gemini API honoured it; other models 400 or ignore it. */
+  background?: ImageBackground;
+  /** Default image task. Model-dependent, same limits as `background`. */
+  task?: ImageTask;
   /** Include text output alongside images (default: false) */
   includeText?: boolean;
 }
@@ -394,6 +418,8 @@ export interface ImageGenerateOptions {
   aspectRatio?: ImageAspectRatio;
   imageSize?: ImageSize;
   personGeneration?: PersonGeneration;
+  background?: ImageBackground;
+  task?: ImageTask;
   includeText?: boolean;
   /** Images to edit or compose. Base64 `{ data, mimeType }` objects (3.0.0) or any FileInput (path, URI, Buffer object). */
   inputImages?: Array<FileInput>;
@@ -434,10 +460,12 @@ export interface ToolAgentOptions extends BaseGeminiOptions {
   toolExecutor?: (toolName: string, args: Record<string, any>) => Promise<any>;
   /** Max tool-use loop iterations (default: 10) */
   maxToolRounds?: number;
-  /** Callback fired when a tool is called */
-  onToolCall?: (toolName: string, args: Record<string, any>) => void;
-  /** Async callback before tool execution; return false to deny */
-  onBeforeExecution?: (toolName: string, args: Record<string, any>) => Promise<boolean>;
+  /** Step 1 of each tool call: notify only. Not awaited; a throw or rejection is logged and ignored. */
+  onToolCall?: (toolName: string, args: Record<string, any>) => void | Promise<void>;
+  /** Step 2 of each tool call: gate. Return false to deny; a throw also denies. */
+  onBeforeExecution?: (toolName: string, args: Record<string, any>) => Promise<boolean> | boolean;
+  /** Step 3 of each tool call: fires after the tool ran or was denied (result is then the denied result). Not awaited; a throw or rejection is logged and ignored. */
+  onToolResult?: (toolName: string, args: Record<string, any>, result: any) => void | Promise<void>;
   /** Directory for tool-written files (pass-through for toolExecutor use) */
   writeDir?: string;
   /** Parallel tool execution: false = sequential, true = unlimited parallel, number = concurrency limit (default: true) */
@@ -471,8 +499,16 @@ export interface CodeAgentOptions extends BaseGeminiOptions {
   maxRounds?: number;
   /** Per-execution timeout in milliseconds (default: 30000) */
   timeout?: number;
-  /** Async callback before code/bash execution; return false to deny. Receives (content, toolName). */
-  onBeforeExecution?: (content: string, toolName: string) => Promise<boolean> | boolean;
+  /** Step 1 of each tool call (built-in or custom): notify only. Not awaited; a throw or rejection is logged and ignored. */
+  onToolCall?: (toolName: string, args: Record<string, any>) => void | Promise<void>;
+  /**
+   * Step 2: gate before anything runs. Return false to deny; a throw also denies.
+   * `content` is the code (execute_code, write_and_run_code, fix_code with execute), the command (run_bash),
+   * or JSON.stringify(args) (custom tools). Not called for write_code, use_skill, or fix_code without execute.
+   */
+  onBeforeExecution?: (content: string, toolName: string, args?: Record<string, unknown>) => Promise<boolean> | boolean;
+  /** Step 3: fires after the tool ran or was denied, with the ToolCallResult entry. Not awaited; a throw or rejection is logged and ignored. */
+  onToolResult?: (toolName: string, args: Record<string, any>, result: ToolCallResult) => void | Promise<void>;
   /** Notification callback after code/bash execution */
   onCodeExecution?: (code: string, output: { stdout: string; stderr: string; exitCode: number }) => void;
   /** Files whose contents are included in the system prompt for project context */
@@ -532,6 +568,12 @@ export interface ToolCallResult {
   stderr?: string;
   exitCode?: number;
   denied?: boolean;
+  /** Custom tools: the arguments the model passed */
+  args?: Record<string, any>;
+  /** Custom tools: the toolExecutor return value */
+  result?: any;
+  /** Custom tools: error message when the tool threw or was denied */
+  error?: string;
 }
 
 export interface CodeAgentResponse {
@@ -543,6 +585,8 @@ export interface CodeAgentResponse {
   toolCalls: ToolCallResult[];
   /** Token usage data */
   usage: UsageData | null;
+  /** Present only when the turn ended at maxRounds while the model still wanted tools: "Max tool rounds reached" */
+  warning?: string;
 }
 
 export interface CodeAgentStreamEvent {
@@ -556,6 +600,7 @@ export interface CodeAgentStreamEvent {
   codeExecutions?: CodeExecution[];
   toolCalls?: ToolCallResult[];
   usage?: UsageData | null;
+  /** For 'done' events: "Agent was stopped", "Retry limit reached", or "Max tool rounds reached" when the last round still called tools */
   warning?: string;
   purpose?: string;
   language?: string;
@@ -574,6 +619,8 @@ export interface CodeAgentStreamEvent {
   result?: any;
   /** custom tool: error message (if failed) */
   error?: string;
+  /** 'output' and 'tool' events: true when onBeforeExecution denied the call (absent otherwise) */
+  denied?: boolean;
 }
 
 // ── Per-Message Options ──────────────────────────────────────────────────────
@@ -645,6 +692,8 @@ export interface AgentResponse {
   toolCalls: Array<{ name: string; args: Record<string, any>; result: any }>;
   /** Token usage data */
   usage: UsageData | null;
+  /** Present only when the turn ended at maxToolRounds while the model still wanted tools: "Max tool rounds reached" */
+  warning?: string;
 }
 
 export interface AgentStreamEvent {
@@ -661,7 +710,7 @@ export interface AgentStreamEvent {
   fullText?: string;
   /** For 'done' events: token usage */
   usage?: UsageData | null;
-  /** For 'done' events: e.g. "Max tool rounds reached" */
+  /** For 'done' events: "Agent was stopped", or "Max tool rounds reached" when the last round still called tools */
   warning?: string;
 }
 
@@ -726,6 +775,7 @@ export declare class BaseGemini {
   getCache(cacheName: string): Promise<CachedContentInfo>;
   listCaches(): Promise<CachedContentInfo[]>;
   updateCache(cacheName: string, config?: { ttl?: string; expireTime?: string }): Promise<CachedContentInfo>;
+  /** Deletes a cache. If it is the attached cache, detaches it and rebuilds the chat session (history kept). */
   deleteCache(cacheName: string): Promise<void>;
   useCache(cacheName: string): Promise<void>;
 }
@@ -744,8 +794,9 @@ export declare class Transformer extends BaseGemini {
   seed(examples?: TransformationExample[]): Promise<any[]>;
   send(payload: Record<string, unknown> | string, opts?: SendOptions, validatorFn?: AsyncValidatorFunction | null): Promise<Record<string, unknown>>;
   rawSend(payload: Record<string, unknown> | string, messageOptions?: { labels?: Record<string, string> } & FilesOption): Promise<Record<string, unknown>>;
-  rebuild(lastPayload: Record<string, unknown>, serverError: string): Promise<Record<string, unknown>>;
+  rebuild(lastPayload: Record<string, unknown>, serverError: string, messageOptions?: { labels?: Record<string, string> }): Promise<Record<string, unknown>>;
   reset(): Promise<void>;
+  /** Changes the system prompt and rebuilds the chat session, keeping seeded examples and history. */
   updateSystemPrompt(newPrompt: string): Promise<void>;
 }
 
@@ -769,8 +820,9 @@ export declare class ToolAgent extends BaseGemini {
   tools: ToolDeclaration[];
   toolExecutor: ((toolName: string, args: Record<string, any>) => Promise<any>) | null;
   maxToolRounds: number;
-  onToolCall: ((toolName: string, args: Record<string, any>) => void) | null;
-  onBeforeExecution: ((toolName: string, args: Record<string, any>) => Promise<boolean>) | null;
+  onToolCall: ((toolName: string, args: Record<string, any>) => void | Promise<void>) | null;
+  onBeforeExecution: ((toolName: string, args: Record<string, any>) => Promise<boolean> | boolean) | null;
+  onToolResult: ((toolName: string, args: Record<string, any>, result: any) => void | Promise<void>) | null;
   /** Directory for tool-written files (pass-through for toolExecutor use) */
   writeDir: string | null;
   parallelToolCalls: boolean | number;
@@ -816,7 +868,9 @@ export declare class CodeAgent extends BaseGemini {
   pythonPath: string | null;
   maxRounds: number;
   timeout: number;
-  onBeforeExecution: ((content: string, toolName: string) => Promise<boolean> | boolean) | null;
+  onToolCall: ((toolName: string, args: Record<string, any>) => void | Promise<void>) | null;
+  onBeforeExecution: ((content: string, toolName: string, args?: Record<string, unknown>) => Promise<boolean> | boolean) | null;
+  onToolResult: ((toolName: string, args: Record<string, any>, result: ToolCallResult) => void | Promise<void>) | null;
   onCodeExecution: ((code: string, output: { stdout: string; stderr: string; exitCode: number }) => void) | null;
   importantFiles: string[];
   writeDir: string;
@@ -858,10 +912,12 @@ export declare class ImageGenerator extends BaseGemini {
   aspectRatio: ImageAspectRatio | null;
   imageSize: ImageSize | null;
   personGeneration: PersonGeneration | null;
+  background: ImageBackground | null;
+  task: ImageTask | null;
   includeText: boolean;
 
   init(force?: boolean): Promise<void>;
-  /** Generate one or more images from a text prompt. Supports optional reference images for editing. */
+  /** Generate one or more images from a text prompt. Supports optional reference images for editing. An empty prompt sends no text part (needed for `task: 'UPSCALE'`). */
   generate(prompt: string, opts?: ImageGenerateOptions): Promise<ImageGenerationResult>;
   /** Write generated images to disk (suffixes `_N` before extension if >1 image) */
   save(result: ImageGenerationResult, filePath: string): string[];
@@ -881,6 +937,7 @@ export interface FileAgentOptions extends BaseGeminiOptions {
   aspectRatio?: ImageAspectRatio;
   imageSize?: ImageSize;
   personGeneration?: PersonGeneration;
+  background?: ImageBackground;
 }
 
 /** One line of a multi-speaker .wav script. */
@@ -908,6 +965,7 @@ export interface FileWriteOptions extends FilesOption {
   aspectRatio?: ImageAspectRatio;
   imageSize?: ImageSize;
   personGeneration?: PersonGeneration;
+  background?: ImageBackground;
   /** Per-call billing labels (Vertex) */
   labels?: Record<string, string>;
 }
@@ -937,6 +995,10 @@ export declare class FileAgent extends BaseGemini {
   speechModel: string;
   voice: string;
   languageCode: string | null;
+  aspectRatio: ImageAspectRatio | null;
+  imageSize: ImageSize | null;
+  personGeneration: PersonGeneration | null;
+  background: ImageBackground | null;
   init(force?: boolean): Promise<void>;
   /** Produce a file. Unsupported formats throw UnsupportedFormatError before any API call. */
   write(prompt: string | SpeechTurn[], opts: FileWriteOptions): Promise<FileWriteResult>;
@@ -1001,7 +1063,7 @@ export declare const DEFAULT_GEMINI_API_VERSION: string;
 /** Valid values for the `effort` option. */
 export declare const EFFORT_LEVELS: readonly EffortLevel[];
 /** Resolves pricing for a model id (follows -latest aliases). `null` means UNKNOWN, not free. */
-export declare function resolvePricing(modelId: string | null | undefined): ResolvedPricing | null;
+export declare function resolvePricing(modelId: string | null | undefined, opts?: { at?: Date | string | number }): ResolvedPricing | null;
 /**
  * Estimated USD cost from token counts. `null` means UNKNOWN, not free.
  * `cachedTokens` is a SUBSET of `promptTokens` (Gemini includes them) and is
@@ -1013,7 +1075,9 @@ export declare function computeCost(
   promptTokens: number,
   responseTokens: number,
   thoughtsTokens?: number,
-  cachedTokens?: number
+  cachedTokens?: number,
+  /** `at`: point in time for date-windowed promotional pricing (default: now). */
+  opts?: { at?: Date | string | number }
 ): number | null;
 
 declare const _default: {

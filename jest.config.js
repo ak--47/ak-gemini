@@ -5,6 +5,8 @@ export default {
 	transform: {},
 	moduleNameMapper: {	'^(\\.{1,2}/.*)\\.js$': '$1.js'	},
 	coverageDirectory: "./coverage",
+	// Measure the library only; without this, coverage lists test helpers and omits src files no test loads.
+	collectCoverageFrom: ["src/**/*.js"],
 	setupFiles: [
 		"<rootDir>/tests/jest.setup.js"
 	],

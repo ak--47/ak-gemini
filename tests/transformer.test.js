@@ -1,7 +1,7 @@
-import { Transformer, attemptJSONRecovery, log } from '../index.js';
-import path from 'path';
-import fs from 'fs';
-import { BASE_OPTIONS as AUTH_BASE } from './auth-helper.js';
+import { Transformer, attemptJSONRecovery } from '../index.js';
+import path from 'node:path';
+import fs from 'node:fs';
+import { BASE_OPTIONS as AUTH_BASE, itE2E } from './auth-helper.js';
 
 /** @typedef {import('../types.d.ts').TransformerOptions} Options */
 
@@ -287,7 +287,7 @@ describe('Transformer — Validation & Retry', () => {
 		expect(attempts).toBe(2);
 	});
 
-	it('should throw after max retries exhausted', async () => {
+	itE2E('should throw after max retries exhausted (e2e: 2 sends + rebuild, ~11s)', async () => {
 		const validator = () => { throw new Error("Always fails"); };
 
 		await expect(
@@ -295,7 +295,7 @@ describe('Transformer — Validation & Retry', () => {
 		).rejects.toThrow(/failed after 2 attempts/i);
 	});
 
-	it('should use exponential backoff', async () => {
+	itE2E('should use exponential backoff (e2e: 3+ sequential sends, ~27s)', async () => {
 		const startTime = Date.now();
 		let attempts = 0;
 		const validator = () => {

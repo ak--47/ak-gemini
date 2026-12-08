@@ -48,7 +48,7 @@ function stripFence(text) {
 
 class FileAgent extends BaseGemini {
 	/**
-	 * @param {import('./types').FileAgentOptions} [options={}]
+	 * @param {import('../types').FileAgentOptions} [options={}]
 	 */
 	constructor(options = {}) {
 		super(options);
@@ -59,6 +59,9 @@ class FileAgent extends BaseGemini {
 		this.aspectRatio = options.aspectRatio || null;
 		this.imageSize = options.imageSize || null;
 		this.personGeneration = options.personGeneration || null;
+		// ImageConfig.task is not offered here: UPSCALE rejects a text part and
+		// SVG_LAYERING returns an SVG, neither of which fits write() (2026-12-08).
+		this.background = options.background || null;
 		log.debug(`FileAgent created (text=${this.modelName}, image=${this.imageModel}, speech=${this.speechModel})`);
 	}
 
@@ -75,8 +78,8 @@ class FileAgent extends BaseGemini {
 	/**
 	 * Produce a file from a prompt.
 	 * @param {string|Array<{ speaker: string, text: string, style?: string }>} prompt
-	 * @param {import('./types').FileWriteOptions} opts
-	 * @returns {Promise<import('./types').FileWriteResult>}
+	 * @param {import('../types').FileWriteOptions} opts
+	 * @returns {Promise<import('../types').FileWriteResult>}
 	 */
 	async write(prompt, opts = {}) {
 		const { format, kind } = this._resolveFormat(opts);
@@ -85,6 +88,7 @@ class FileAgent extends BaseGemini {
 			const files = opts.files == null ? [] : [].concat(opts.files);
 			if (files.length) throw new Error('FileAgent.write(): files cannot be combined with a SpeechTurn[] prompt. Speech models read only the script.');
 		}
+		if (kind === 'image') this._checkBackground(format, opts.background || this.background);
 		if (!this._initialized) await this.init();
 
 		let out;
@@ -103,10 +107,10 @@ class FileAgent extends BaseGemini {
 
 	/**
 	 * Read files with a prompt (one stateless call).
-	 * @param {import('./types').FileInput|import('./types').FileInput[]} files
+	 * @param {import('../types').FileInput|import('../types').FileInput[]} files
 	 * @param {string} prompt
-	 * @param {import('./types').FileReadOptions} [opts={}]
-	 * @returns {Promise<{ text: string, data?: any, usage: import('./types').UsageData }>}
+	 * @param {import('../types').FileReadOptions} [opts={}]
+	 * @returns {Promise<{ text: string, data?: any, usage: import('../types').UsageData }>}
 	 */
 	async read(files, prompt, opts = {}) {
 		if (!this._initialized) await this.init();
@@ -171,7 +175,7 @@ class FileAgent extends BaseGemini {
 		const { message, uploaded } = await this._buildUserParts(prompt, opts.files);
 		// outputMimeType is Vertex-only; the SDK rejects it on the Gemini API.
 		const config = {
-			...buildImageConfig(this, opts, { outputMimeType: this.vertexai ? wanted : undefined }),
+			...buildImageConfig(this, { ...opts, task: undefined }, { outputMimeType: this.vertexai ? wanted : undefined }),
 			...this._labelsConfig(opts.labels)
 		};
 		const result = await this._generate(this.imageModel, message, config);
@@ -242,6 +246,22 @@ class FileAgent extends BaseGemini {
 	// ── Helpers ──────────────────────────────────────────────────────────────
 
 	/**
+	 * `background: 'TRANSPARENT'` needs PNG output. A JPEG target cannot succeed:
+	 * the Gemini API returns PNG (a MIME mismatch after billing) and Vertex 400s.
+	 * Runs before any API call.
+	 * @param {string} format
+	 * @param {string|null|undefined} background
+	 * @private
+	 */
+	_checkBackground(format, background) {
+		if (String(background || '').toUpperCase() !== 'TRANSPARENT' || format === 'png') return;
+		const pngOk = writeFormatsFor(this.vertexai).includes('png');
+		throw new Error(pngOk
+			? `FileAgent.write(): background 'TRANSPARENT' needs PNG output. Write .png, not .${format}.`
+			: `FileAgent.write(): background 'TRANSPARENT' needs PNG output, and FileAgent on the Gemini API writes images as ${WRITE_FORMATS.image.gemini.map(f => '.' + f).join('/')} only, so no format works. Use Vertex with .png, or ImageGenerator (returns image/png).`);
+	}
+
+	/**
 	 * Decide the output format from `format` and/or `path`. Runs before any API
 	 * call or disk write.
 	 * @param {{ format?: string, path?: string }} opts
@@ -291,7 +311,7 @@ class FileAgent extends BaseGemini {
 	/**
 	 * Usage of the last write() or read() on this instance. Prefer the per-call
 	 * `result.usage` under concurrency.
-	 * @returns {import('./types').UsageData|null}
+	 * @returns {import('../types').UsageData|null}
 	 */
 	getLastUsage() {
 		return this._lastFileUsage || null;

@@ -7,9 +7,9 @@ import BaseGemini from './base.js';
 import log from './logger.js';
 
 /**
- * @typedef {import('./types').ChatOptions} ChatOptions
- * @typedef {import('./types').ChatResponse} ChatResponse
- * @typedef {import('./types').ChatStreamEvent} ChatStreamEvent
+ * @typedef {import('../types').ChatOptions} ChatOptions
+ * @typedef {import('../types').ChatResponse} ChatResponse
+ * @typedef {import('../types').ChatStreamEvent} ChatStreamEvent
  */
 
 /**
@@ -52,8 +52,8 @@ class Chat extends BaseGemini {
 	 * Chat is a prose agent — model turns are stored verbatim, not wrapped in
 	 * Transformer's {data} JSON envelope.
 	 *
-	 * @param {import('./types').TransformationExample[]} [examples]
-	 * @param {import('./types').SeedOptions} [opts={}]
+	 * @param {import('../types').TransformationExample[]} [examples]
+	 * @param {import('../types').SeedOptions} [opts={}]
 	 * @returns {Promise<Array>} The updated chat history
 	 */
 	async seed(examples, opts = {}) {
@@ -66,7 +66,7 @@ class Chat extends BaseGemini {
 	 * @param {string} message - The user's message
 	 * @param {Object} [opts={}] - Per-message options
 	 * @param {Record<string, string>} [opts.labels] - Per-message billing labels
-	 * @param {import('./types').FileInput|import('./types').FileInput[]} [opts.files] - Files sent after the message (strict)
+	 * @param {import('../types').FileInput|import('../types').FileInput[]} [opts.files] - Files sent after the message (strict)
 	 * @returns {Promise<ChatResponse>} Response with text and usage data
 	 */
 	async send(message, opts = {}) {

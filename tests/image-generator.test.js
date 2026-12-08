@@ -44,7 +44,9 @@ describe('ImageGenerator', () => {
 			expect(g.includeText).toBe(true);
 		});
 
-		it.skip('should throw on missing API key (skipped — Vertex mode)', () => {});
+		it('should throw on missing API key', () => {
+			expect(() => new ImageGenerator({ logLevel: 'warn' })).toThrow(/Missing Gemini API key/);
+		});
 	});
 
 	// ── init() ──────────────────────────────────────────────────────────────
@@ -64,7 +66,10 @@ describe('ImageGenerator', () => {
 			expect(g._initialized).toBe(true);
 		});
 
-		it.skip('should throw on invalid API key (skipped — Vertex mode)', async () => {});
+		it('should throw on invalid API key when healthCheck is on (Gemini API)', async () => {
+			const g = new ImageGenerator({ apiKey: 'invalid-key-for-tests', healthCheck: true, logLevel: 'warn' });
+			await expect(g.init()).rejects.toThrow(/initialization failed/);
+		});
 	});
 
 	// ── _buildConfig ────────────────────────────────────────────────────────

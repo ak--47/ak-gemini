@@ -5,7 +5,7 @@
  *        MODEL=gemini-2.5-pro node ak-gemini/cli.js "prompt"
  */
 
-import { Message } from './index.js';
+import { Message } from '../index.js';
 
 // Silence SDK console.debug noise (e.g., "project/location will take precedence" warning)
 console.debug = () => {};

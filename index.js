@@ -1,14 +1,20 @@
 /**
- * @fileoverview ak-gemini — Easy-to-use wrappers on @google/genai.
+ * @fileoverview ak-gemini — wrappers on @google/genai.
  *
- * Exports:
- * - Transformer — AI-powered JSON transformation via few-shot learning
- * - Chat — Multi-turn text conversation with AI
- * - Message — Stateless one-off messages to AI
- * - ToolAgent — AI agent with user-provided tools
- * - CodeAgent — AI agent that writes and executes code (stub)
- * - FileAgent — Write files (text, images, WAV) from a prompt; read files with a prompt
- * - BaseGemini — Base class for building custom wrappers
+ * Docs for coding agents using this package in an app:
+ *   node_modules/ak-gemini/docs/consumer/README.md
+ *
+ * Exports (classes):
+ * - Transformer — JSON transformation via few-shot examples, validation, retry
+ * - Chat — multi-turn text conversation
+ * - Message — stateless one-off calls, optional structured output
+ * - ToolAgent — agent loop over user-provided tools
+ * - CodeAgent — agent that writes and runs code (6 built-in tools)
+ * - RagAgent — Q&A over remote files, local files and in-memory data
+ * - Embedding — vector embeddings
+ * - ImageGenerator — image generation and editing
+ * - FileAgent — write text/image/WAV files from a prompt; read files with a prompt
+ * - BaseGemini — base class for custom wrappers
  *
  * @example
  * ```javascript
@@ -21,32 +27,32 @@
 
 // ── Named Exports ──
 
-export { default as Transformer } from './transformer.js';
-export { default as Chat } from './chat.js';
-export { default as Message } from './message.js';
-export { default as ToolAgent } from './tool-agent.js';
-export { default as CodeAgent } from './code-agent.js';
-export { default as RagAgent } from './rag-agent.js';
-export { default as Embedding } from './embedding.js';
-export { default as ImageGenerator } from './image-generator.js';
-export { default as FileAgent } from './file-agent.js';
-export { default as BaseGemini } from './base.js';
-export { MODEL_PRICING, MODEL_PRICING_AS_OF, MODEL_ALIASES, EFFORT_LEVELS, THINKING_CAPABILITIES, THINKING_SUPPORTED_MODELS, thinkingCapabilities, DEFAULT_MODEL, DEFAULT_GEMINI_API_VERSION, resolvePricing, computeCost } from './base.js';
-export { default as log } from './logger.js';
+export { default as Transformer } from './src/transformer.js';
+export { default as Chat } from './src/chat.js';
+export { default as Message } from './src/message.js';
+export { default as ToolAgent } from './src/tool-agent.js';
+export { default as CodeAgent } from './src/code-agent.js';
+export { default as RagAgent } from './src/rag-agent.js';
+export { default as Embedding } from './src/embedding.js';
+export { default as ImageGenerator } from './src/image-generator.js';
+export { default as FileAgent } from './src/file-agent.js';
+export { default as BaseGemini } from './src/base.js';
+export { MODEL_PRICING, MODEL_PRICING_AS_OF, MODEL_ALIASES, EFFORT_LEVELS, THINKING_CAPABILITIES, THINKING_SUPPORTED_MODELS, thinkingCapabilities, DEFAULT_MODEL, DEFAULT_GEMINI_API_VERSION, resolvePricing, computeCost } from './src/base.js';
+export { default as log } from './src/logger.js';
 export { ThinkingLevel, HarmCategory, HarmBlockThreshold } from '@google/genai';
-export { extractJSON, attemptJSONRecovery, validateSchema } from './json-helpers.js';
-export { UnsupportedFormatError, READ_FORMATS, WRITE_FORMATS, writeFormatsFor, pcmToWav } from './files.js';
+export { extractJSON, attemptJSONRecovery, validateSchema } from './src/json-helpers.js';
+export { UnsupportedFormatError, READ_FORMATS, WRITE_FORMATS, writeFormatsFor, pcmToWav } from './src/files.js';
 
 // ── Default Export (namespace object) ──
 
-import Transformer from './transformer.js';
-import Chat from './chat.js';
-import Message from './message.js';
-import ToolAgent from './tool-agent.js';
-import CodeAgent from './code-agent.js';
-import RagAgent from './rag-agent.js';
-import Embedding from './embedding.js';
-import ImageGenerator from './image-generator.js';
-import FileAgent from './file-agent.js';
+import Transformer from './src/transformer.js';
+import Chat from './src/chat.js';
+import Message from './src/message.js';
+import ToolAgent from './src/tool-agent.js';
+import CodeAgent from './src/code-agent.js';
+import RagAgent from './src/rag-agent.js';
+import Embedding from './src/embedding.js';
+import ImageGenerator from './src/image-generator.js';
+import FileAgent from './src/file-agent.js';
 
 export default { Transformer, Chat, Message, ToolAgent, CodeAgent, RagAgent, Embedding, ImageGenerator, FileAgent };

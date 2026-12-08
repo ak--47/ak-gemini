@@ -6,8 +6,8 @@
 import BaseGemini from './base.js';
 import { extractJSON, isJSON } from './json-helpers.js';
 import log from './logger.js';
-import fs from 'fs/promises';
-import path from 'path';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 
 const DEFAULT_SYSTEM_INSTRUCTIONS = `
 You are an expert JSON transformation engine. Your task is to accurately convert data payloads from one format to another.
@@ -31,10 +31,10 @@ Do not include any additional text, explanations, or formatting before or after 
 const EXTRACTION_RETRY_NUDGE = `Your previous response could not be parsed as JSON. Respond with a single valid JSON object and NOTHING else — no prose, no explanations, no markdown code fences.`;
 
 /**
- * @typedef {import('./types').TransformerOptions} TransformerOptions
- * @typedef {import('./types').AsyncValidatorFunction} AsyncValidatorFunction
- * @typedef {import('./types').TransformationExample} TransformationExample
- * @typedef {import('./types').UsageData} UsageData
+ * @typedef {import('../types').TransformerOptions} TransformerOptions
+ * @typedef {import('../types').AsyncValidatorFunction} AsyncValidatorFunction
+ * @typedef {import('../types').TransformationExample} TransformationExample
+ * @typedef {import('../types').UsageData} UsageData
  */
 
 /**
@@ -100,8 +100,8 @@ class Transformer extends BaseGemini {
 
 		// ── Validation & retry ──
 		this.asyncValidator = options.asyncValidator || null;
-		this.maxRetries = options.maxRetries || 3;
-		this.retryDelay = options.retryDelay || 1000;
+		this.maxRetries = options.maxRetries ?? 3;
+		this.retryDelay = options.retryDelay ?? 1000;
 
 		log.debug(`Transformer keys — Source: "${this.promptKey}", Target: "${this.answerKey}", Context: "${this.contextKey}"`);
 	}
@@ -127,7 +127,7 @@ class Transformer extends BaseGemini {
 					const raw = await fs.readFile(filePath, 'utf-8');
 					examples = JSON.parse(raw);
 				} catch (err) {
-					throw new Error(`Could not load examples from file: ${this.examplesFile}. ${err.message}`);
+					throw new Error(`Could not load examples from file: ${this.examplesFile}. ${err.message}`, { cause: err });
 				}
 			} else if (this.exampleData) {
 				log.debug(`Using example data provided in options.`);
@@ -160,7 +160,7 @@ class Transformer extends BaseGemini {
 	 * Includes validation and automatic retry with AI-powered error correction.
 	 *
 	 * @param {Object|string} payload - The source payload to transform
-	 * @param {import('./types').SendOptions} [opts={}] - Per-message options
+	 * @param {import('../types').SendOptions} [opts={}] - Per-message options
 	 * @param {AsyncValidatorFunction|null} [validatorFn] - Validator for this call (overrides constructor validator)
 	 * @returns {Promise<Object>} The transformed payload
 	 */
@@ -187,7 +187,7 @@ class Transformer extends BaseGemini {
 			try {
 				this.enableGrounding = opts.enableGrounding;
 				this.groundingConfig = opts.groundingConfig ?? this.groundingConfig;
-				await this.init(true);
+				await this._rebuildChatSession();
 			} catch (error) {
 				this.enableGrounding = originalGrounding;
 				this.groundingConfig = originalConfig;
@@ -196,7 +196,7 @@ class Transformer extends BaseGemini {
 			opts._restoreGrounding = async () => {
 				this.enableGrounding = originalGrounding;
 				this.groundingConfig = originalConfig;
-				await this.init(true);
+				await this._rebuildChatSession();
 			};
 		}
 
@@ -290,7 +290,7 @@ class Transformer extends BaseGemini {
 				if (attempt >= maxRetries) {
 					log.error(`All ${maxRetries + 1} attempts failed.`);
 					if (opts._restoreGrounding) await opts._restoreGrounding();
-					throw new Error(`Transformation failed after ${maxRetries + 1} attempts. Last error: ${error.message}`);
+					throw new Error(`Transformation failed after ${maxRetries + 1} attempts. Last error: ${error.message}`, { cause: error });
 				}
 
 				const delay = retryDelay * Math.pow(2, attempt);
@@ -352,9 +352,9 @@ class Transformer extends BaseGemini {
 
 		} catch (error) {
 			if (this.onlyJSON && error.message.includes("Could not extract valid JSON")) {
-				throw new Error(`Invalid JSON response from Gemini: ${error.message}`);
+				throw new Error(`Invalid JSON response from Gemini: ${error.message}`, { cause: error });
 			}
-			throw new Error(`Transformation failed: ${error.message}`);
+			throw new Error(`Transformation failed: ${error.message}`, { cause: error });
 		}
 	}
 
@@ -416,13 +416,13 @@ Respond with JSON only – no comments or explanations.
 			}));
 			this._captureMetadata(result);
 		} catch (err) {
-			throw new Error(`Gemini call failed while repairing payload: ${err.message}`);
+			throw new Error(`Gemini call failed while repairing payload: ${err.message}`, { cause: err });
 		}
 
 		try {
 			return this._parseModelResponse(result);
 		} catch (parseErr) {
-			throw new Error(`Gemini returned non-JSON while repairing payload: ${parseErr.message}`);
+			throw new Error(`Gemini returned non-JSON while repairing payload: ${parseErr.message}`, { cause: parseErr });
 		}
 	}
 
@@ -466,7 +466,7 @@ Respond with JSON only – no comments or explanations.
 		this._resetUsage();
 		const result = await this._withRetry(async () => (await this._ensureClient()).models.generateContent({
 			model: this.modelName,
-			contents: contents,
+			contents,
 			config: {
 				...this._getChatCreateOptions().config,
 				...(this.vertexai && Object.keys(mergedLabels).length > 0 && { labels: mergedLabels })
@@ -474,7 +474,7 @@ Respond with JSON only – no comments or explanations.
 		}));
 		this._accumulateUsage(result);
 
-		let transformedPayload = this._parseModelResponse(result);
+		const transformedPayload = this._parseModelResponse(result);
 
 		if (validatorFn) {
 			await validatorFn(transformedPayload);
@@ -522,7 +522,8 @@ Respond with JSON only – no comments or explanations.
 	}
 
 	/**
-	 * Updates system prompt and reinitializes the chat session.
+	 * Updates system prompt and rebuilds the chat session, keeping seeded
+	 * examples and conversation history.
 	 * @param {string} newPrompt - The new system prompt
 	 * @returns {Promise<void>}
 	 */
@@ -534,8 +535,8 @@ Respond with JSON only – no comments or explanations.
 		this.systemPrompt = newPrompt.trim();
 		this.chatConfig.systemInstruction = this.systemPrompt;
 
-		log.debug('Updating system prompt and reinitializing chat...');
-		await this.init(true);
+		log.debug('Updating system prompt and rebuilding chat (history kept)...');
+		await this._rebuildChatSession();
 	}
 
 	// ── Private Helpers ──────────────────────────────────────────────────────

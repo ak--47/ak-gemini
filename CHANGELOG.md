@@ -1,5 +1,106 @@
 # Changelog
 
+## 3.2.0 — 2026-12-08
+
+Hardening, a consistent agent lifecycle, @google/genai 3.8, and a docs
+overhaul. No import change: the `exports` map still exposes only `"."`, and
+every 3.1.0 export is still there.
+
+### Dependencies
+
+- `@google/genai` ^3.6.1 → **^3.8.0**. `google-auth-library` ^10.9.1 →
+  **^11.4.0** (its only breaking change is Node >=22, which ak-gemini already
+  requires).
+
+### Added
+
+- **Agent lifecycle, one order for every tool call** in `ToolAgent` and
+  `CodeAgent`, built-in or custom: `onToolCall(toolName, args)` (notify) →
+  `onBeforeExecution` (gate; `false` or a throw denies) →
+  `onToolResult(toolName, args, result)` (**new**; also fires after a denial).
+  `CodeAgent` gains `onToolCall`, and its `onBeforeExecution` now receives a
+  third `args` parameter. Old signatures still work.
+- **`usage.serviceTier`**: the tier that served the call (Gemini API reports
+  `standard`; Vertex reports none today).
+- **`background`** (`AUTO` | `TRANSPARENT` | `OPAQUE`) on `ImageGenerator` and
+  `FileAgent.write()`, and **`task`** (`UPSCALE` | `SVG_LAYERING`) on
+  `ImageGenerator`. Model-dependent: measured 2026-12-08, only
+  `gemini-nano-banana-3` on the Gemini API honours them. For `UPSCALE`, call
+  `generate('', { inputImages })`.
+- Wider `ImageAspectRatio` / `ImageSize` types (`1:4`, `4:1`, `1:8`, `8:1`,
+  `4:5`, `5:4`; `512`, `8K`, `WxH`), and `ImageBackground` / `ImageTask` types.
+- `warning` on the `ToolAgent` / `CodeAgent` `chat()` result (see Changed).
+
+### Fixed
+
+- **503 UNAVAILABLE and 529 overloaded are retried** like 429, with the same
+  backoff and `resourceExhaustedRetries` budget. The SDK retries nothing
+  because ak-gemini passes no `retryOptions`. 400, 404 and 500 still throw.
+- **A throwing `onBeforeExecution` blocks the tool.** Before, both agents logged
+  the error and ran the tool or command anyway.
+- **`CodeAgent` custom tools go through `onBeforeExecution`.** Before, they
+  skipped every callback. A denial returns `{ tool, args, error, denied: true }`.
+- **`stream()` at the round or retry limit yields the final answer.** Both
+  agents sent the last tool results but never read the reply: `fullText` was
+  empty, usage missed the round, and the SDK never recorded the turn. (If the
+  final reply still asks for tools, history ends on that unanswered call; the
+  API accepts the next message anyway, measured 2026-12-08.)
+- **`Transformer` keeps seeded examples** across a per-send `enableGrounding`
+  override and `updateSystemPrompt()`; **`useCache()` keeps history**, examples
+  and `exampleCount`. All three used to wipe the session.
+- **Context cache with tools.** With `cachedContent` attached, requests no
+  longer send `tools`, `toolConfig` or `systemInstruction` (Vertex returns
+  400). `createCache()` copies the instance's tools (including the grounding
+  tool) and `toolConfig` into the cache, and defaults `systemInstruction` to the
+  built system prompt, so a `CodeAgent` cache (created after `init()`) holds its
+  real prompt. Verified live: ToolAgent + cache + a real tool call on both
+  backends.
+- **`deleteCache()`** of the attached cache rebuilds the session with its
+  history, so the next send no longer points at a deleted cache.
+- **`0` is honoured** for `maxRetries`, `retryDelay` (Transformer),
+  `maxToolRounds` (ToolAgent), `maxRounds` and `timeout` (CodeAgent).
+  `timeout: 0` means no timeout.
+- **`Embedding` `autoTruncate`** is sent on Vertex. The Gemini API does not
+  accept it; ak-gemini warns once and drops it there.
+- **Wrapped errors keep the original** as `err.cause` (Transformer retry
+  failures, `init()` health check), so callers can read the SDK `status`.
+- `ImageGenerator.generate('')` sends no empty text part, and throws locally
+  when there are no `inputImages` either.
+- `FileAgent.write()` with `background: 'TRANSPARENT'` and a jpg/jpeg target
+  throws before the call. Before, it was billed and then failed the MIME check.
+- `CodeAgent.stream()` `output` and `tool` events carry `denied: true` for
+  calls the gate denied.
+- A one-time warning is logged when a cache is attached to an instance with
+  tools or grounding (the tools must be inside the cache).
+- Agents no longer trigger the SDK's "non-text parts" console warning at the
+  round limit.
+
+### Changed
+
+- **Max-rounds warning.** `warning: 'Max tool rounds reached'` appears on the
+  `chat()` result and the `stream()` `done` event only when the final round
+  still had function calls. A complete final answer carries no warning.
+- `includeServerSideToolInvocations` now works on Vertex (SDK 3.7.0 removed the
+  block).
+- Source moved to `src/`; the pricing table is `src/pricing.js` and the
+  thinking table `src/thinking.js`. The package root keeps `index.js`,
+  `index.cjs` and `types.d.ts`.
+- **Docs split by audience:** `README.md` (people), `docs/consumer/` (coding
+  agents using ak-gemini in an app; ships in the tarball at
+  `node_modules/ak-gemini/docs/consumer/README.md`), `AGENTS.md` +
+  `docs/maintainer/` (agents building ak-gemini), `docs/history/`. `GUIDE.md` is
+  replaced by `docs/consumer/`.
+- Docs corrected with measured facts: billing `labels` are Vertex-only (the
+  Gemini API rejects them with a 400); prompt caching (explicit works on 3.x
+  models, Gemini 4 has none, implicit is best effort); on Vertex,
+  `gemini-embedding-001` is served only from `us-central1` and
+  `gemini-embedding-2` only from `global` / `us`.
+- Tooling: oxlint with type-aware rules and the TypeScript 7 check, `npm run
+  lint` inside `npm run typecheck`, a Claude Code edit hook, and `tsconfig.json`
+  covering every source file. Test tiers: `test:offline` (free, 300+ tests),
+  `test:live`, `test:e2e` (`AKG_E2E=1`), `coverage:offline`. Tests that need
+  the Gemini API run when `GEMINI_API_KEY` is set instead of being skipped.
+
 ## 3.1.0 — 2026-11-20
 
 File read and write primitives. No breaking changes; no new dependencies.
@@ -60,7 +161,7 @@ Gemini API.
 `@google/genai` 2.18 → 3.6, Gemini 4 support, and Vertex AI with Application
 Default Credentials and no project configured. Major bump because the SDK now
 requires Node 22 and the default models change. No method signature changes.
-See [UPGRADING.md](./UPGRADING.md#27x--300).
+See [UPGRADING.md](./docs/history/UPGRADING.md#27x--300).
 
 All behaviour below was measured live on 2026-11-19 (Vertex `global` and the
 Gemini Developer API).
@@ -343,7 +444,7 @@ callers who don't use `labels`.
 
 ## 2.6.0
 
-> **Upgrading from 2.5.0?** [UPGRADING.md](./UPGRADING.md) walks through only what you
+> **Upgrading from 2.5.0?** [UPGRADING.md](./docs/history/UPGRADING.md) walks through only what you
 > need to change, with before/after examples.
 
 Feature request from a downstream consumer (`smarterchild/agent`, Vertex AI),

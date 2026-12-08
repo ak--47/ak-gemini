@@ -12,9 +12,9 @@ import { join, sep, basename, isAbsolute } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 /**
- * @typedef {import('./types').CodeAgentOptions} CodeAgentOptions
- * @typedef {import('./types').CodeAgentResponse} CodeAgentResponse
- * @typedef {import('./types').CodeAgentStreamEvent} CodeAgentStreamEvent
+ * @typedef {import('../types').CodeAgentOptions} CodeAgentOptions
+ * @typedef {import('../types').CodeAgentResponse} CodeAgentResponse
+ * @typedef {import('../types').CodeAgentStreamEvent} CodeAgentStreamEvent
  */
 
 const MAX_OUTPUT_CHARS = 50_000;
@@ -86,9 +86,11 @@ class CodeAgent extends BaseGemini {
 		this.workingDirectory = options.workingDirectory || process.cwd();
 		this.language = options.language || 'javascript';
 		this.pythonPath = options.pythonPath || null;
-		this.maxRounds = options.maxRounds || 10;
-		this.timeout = options.timeout || 30_000;
+		this.maxRounds = options.maxRounds ?? 10;
+		this.timeout = options.timeout ?? 30_000;
+		this.onToolCall = options.onToolCall || null;
 		this.onBeforeExecution = options.onBeforeExecution || null;
+		this.onToolResult = options.onToolResult || null;
 		this.onCodeExecution = options.onCodeExecution || null;
 		this.importantFiles = options.importantFiles || [];
 		this.writeDir = options.writeDir || join(this.workingDirectory, 'tmp');
@@ -336,14 +338,14 @@ class CodeAgent extends BaseGemini {
 			await readFile(venvPython);
 		} catch {
 			log.debug(`Creating Python venv at ${this._venvPath}`);
-			await new Promise((resolve, reject) => {
+			await /** @type {Promise<void>} */ (new Promise((resolve, reject) => {
 				execFile(this._pythonBinary, ['-m', 'venv', this._venvPath], {
 					timeout: 30_000
 				}, (err) => {
 					if (err) return reject(new Error(`CodeAgent: failed to create venv: ${err.message}`));
 					resolve();
 				});
-			});
+			}));
 		}
 
 		// Build env with venv activated
@@ -362,7 +364,7 @@ class CodeAgent extends BaseGemini {
 	 * @private
 	 */
 	async _gatherCodebaseContext() {
-		let fileTree = '';
+		let fileTree;
 
 		try {
 			fileTree = await this._getFileTreeGit();
@@ -385,7 +387,7 @@ class CodeAgent extends BaseGemini {
 				packages = content.split('\n')
 					.map(l => l.trim())
 					.filter(l => l && !l.startsWith('#') && !l.startsWith('-'))
-					.map(l => l.split(/[>=<!\[;\s]/)[0]);
+					.map(l => l.split(/[>=<![;\s]/)[0]);
 			} catch { /* no requirements.txt */ }
 			if (packages.length === 0) {
 				try {
@@ -394,7 +396,7 @@ class CodeAgent extends BaseGemini {
 					const depMatch = content.match(/dependencies\s*=\s*\[([\s\S]*?)\]/);
 					if (depMatch) {
 						packages = (depMatch[1].match(/"([^"]+)"/g) || [])
-							.map(s => s.replace(/"/g, '').split(/[>=<!\[;\s]/)[0]);
+							.map(s => s.replace(/"/g, '').split(/[>=<![;\s]/)[0]);
 					}
 				} catch { /* no pyproject.toml */ }
 			}
@@ -574,22 +576,34 @@ ${lang.codeRules}
 	}
 
 	/**
+	 * The onBeforeExecution gate. Returning false or throwing denies: an
+	 * approval check that fails must not execute.
+	 * @private
+	 * @param {string} content - Code, command, or JSON.stringify(args) for custom tools
+	 * @param {string} toolName
+	 * @param {Record<string, any>} [args] - The model's tool arguments
+	 * @returns {Promise<boolean>} true when allowed
+	 */
+	async _gate(content, toolName, args) {
+		if (!this.onBeforeExecution) return true;
+		try {
+			return (await this.onBeforeExecution(content, toolName, args)) !== false;
+		} catch (e) {
+			log.warn(`onBeforeExecution callback error, denying ${toolName}: ${e.message}`);
+			return false;
+		}
+	}
+
+	/**
 	 * @private
 	 */
-	async _executeCode(code, purpose, toolName) {
+	async _executeCode(code, purpose, toolName, args) {
 		if (this._stopped) {
 			return { stdout: '', stderr: 'Agent was stopped', exitCode: -1 };
 		}
 
-		if (this.onBeforeExecution) {
-			try {
-				const allowed = await this.onBeforeExecution(code, toolName || 'execute_code');
-				if (allowed === false) {
-					return { stdout: '', stderr: 'Execution denied by onBeforeExecution callback', exitCode: -1, denied: true };
-				}
-			} catch (e) {
-				log.warn(`onBeforeExecution callback error: ${e.message}`);
-			}
+		if (!(await this._gate(code, toolName || 'execute_code', args))) {
+			return { stdout: '', stderr: 'Execution denied by onBeforeExecution callback', exitCode: -1, denied: true };
 		}
 
 		await mkdir(this.writeDir, { recursive: true });
@@ -662,20 +676,13 @@ ${lang.codeRules}
 	 * Execute a bash command in the working directory.
 	 * @private
 	 */
-	async _executeBash(command, purpose) {
+	async _executeBash(command, purpose, args) {
 		if (this._stopped) {
 			return { stdout: '', stderr: 'Agent was stopped', exitCode: -1 };
 		}
 
-		if (this.onBeforeExecution) {
-			try {
-				const allowed = await this.onBeforeExecution(command, 'run_bash');
-				if (allowed === false) {
-					return { stdout: '', stderr: 'Execution denied by onBeforeExecution callback', exitCode: -1, denied: true };
-				}
-			} catch (e) {
-				log.warn(`onBeforeExecution callback error: ${e.message}`);
-			}
+		if (!(await this._gate(command, 'run_bash', args))) {
+			return { stdout: '', stderr: 'Execution denied by onBeforeExecution callback', exitCode: -1, denied: true };
 		}
 
 		const execEnv = this.language === 'python' && this._venvEnv ? this._venvEnv : process.env;
@@ -749,7 +756,7 @@ ${lang.codeRules}
 		switch (name) {
 			case 'execute_code':
 			case 'write_and_run_code': {
-				const result = await this._executeCode(input.code || '', input.purpose, name);
+				const result = await this._executeCode(input.code || '', input.purpose, name, input);
 				return {
 					output: this._formatOutput(result),
 					type: 'code_execution',
@@ -773,7 +780,7 @@ ${lang.codeRules}
 			case 'fix_code': {
 				let execResult = null;
 				if (input.execute) {
-					execResult = await this._executeCode(input.fixed_code || '', 'fix', 'fix_code');
+					execResult = await this._executeCode(input.fixed_code || '', 'fix', 'fix_code', input);
 				}
 				return {
 					output: input.execute ? this._formatOutput(execResult) : 'Fix recorded.',
@@ -790,7 +797,7 @@ ${lang.codeRules}
 				};
 			}
 			case 'run_bash': {
-				const result = await this._executeBash(input.command || '', input.purpose);
+				const result = await this._executeBash(input.command || '', input.purpose, input);
 				return {
 					output: this._formatOutput(result),
 					type: 'bash',
@@ -820,6 +827,14 @@ ${lang.codeRules}
 			}
 			default: {
 				if (this.toolExecutor) {
+					if (!(await this._gate(JSON.stringify(input), name, input))) {
+						const error = 'Execution denied by onBeforeExecution callback';
+						return {
+							output: error,
+							type: 'tool',
+							data: { tool: name, args: input, error, denied: true }
+						};
+					}
 					try {
 						const result = await this.toolExecutor(name, input);
 						const resultStr = typeof result === 'string' ? result : JSON.stringify(result);
@@ -845,6 +860,43 @@ ${lang.codeRules}
 		}
 	}
 
+	/**
+	 * Runs one tool call (built-in or custom) through the lifecycle every path
+	 * shares: `onToolCall` (notify) -> `onBeforeExecution` (gate, inside the
+	 * executing handlers; not called for write_code / use_skill) -> run ->
+	 * `onToolResult` (after the run or the denial, with the ToolCallResult).
+	 * @private
+	 * @param {string} name
+	 * @param {Record<string, any>} input
+	 * @returns {Promise<{output: string, type: string, data: Object}>}
+	 */
+	async _runToolCall(name, input) {
+		this._notify('onToolCall', this.onToolCall, name, input);
+		const handled = await this._handleToolCall(name, input);
+		this._notify('onToolResult', this.onToolResult, name, input, handled.data);
+		return handled;
+	}
+
+	/**
+	 * Calls a notify-only hook. Neither a sync throw nor an async rejection
+	 * reaches the agent loop; both are logged at warn.
+	 * @private
+	 * @param {string} label - Hook name for the log line
+	 * @param {Function|null} fn
+	 * @param {...any} args
+	 */
+	_notify(label, fn, ...args) {
+		if (!fn) return;
+		try {
+			const ret = fn(...args);
+			if (ret && typeof ret.then === 'function') {
+				ret.then(undefined, (e) => log.warn(`${label} callback error: ${e?.message ?? e}`));
+			}
+		} catch (e) {
+			log.warn(`${label} callback error: ${e.message}`);
+		}
+	}
+
 	// ── Non-Streaming Chat ───────────────────────────────────────────────────
 
 	/**
@@ -854,7 +906,7 @@ ${lang.codeRules}
 	 * @param {string} message - The user's message
 	 * @param {Object} [opts={}] - Per-message options
 	 * @param {Record<string, string>} [opts.labels] - Per-message billing labels
-	 * @param {import('./types').FileInput|import('./types').FileInput[]} [opts.files] - Files sent after the message (strict)
+	 * @param {import('../types').FileInput|import('../types').FileInput[]} [opts.files] - Files sent after the message (strict)
 	 * @returns {Promise<CodeAgentResponse>}
 	 */
 	async chat(message, opts = {}) {
@@ -884,7 +936,7 @@ ${lang.codeRules}
 			for (const call of functionCalls) {
 				if (this._stopped) break;
 
-				const { output, type, data } = await this._handleToolCall(call.name, call.args || {});
+				const { output, data } = await this._runToolCall(call.name, call.args || {});
 
 				toolCalls.push(data);
 
@@ -939,11 +991,19 @@ ${lang.codeRules}
 				exitCode: tc.exitCode ?? 0
 			}));
 
+		// The loop also ends at maxRounds. Warn only when the model still wanted
+		// tools; a final text answer at the limit is a complete reply.
+		const hitLimit = !this._stopped && consecutiveFailures < this.maxRetries
+			&& (response.functionCalls?.length ?? 0) > 0;
+		if (hitLimit) log.warn(`CodeAgent: max rounds (${this.maxRounds}) reached with tool calls pending`);
+
 		return {
-			text: response.text || '',
+			// Not response.text: the SDK getter console.warns when functionCall parts remain.
+			text: this._chunkTextParts(response).join(''),
 			codeExecutions,
 			toolCalls,
-			usage: this.getLastUsage()
+			usage: this.getLastUsage(),
+			...(hitLimit && { warning: 'Max tool rounds reached' })
 		};
 	}
 
@@ -986,22 +1046,9 @@ ${lang.codeRules}
 		for (let round = 0; round < this.maxRounds; round++) {
 			if (this._stopped) break;
 
-			const functionCalls = [];
-			const usage = this._streamUsage();
-
-			// Consume the stream. Text and function calls are NOT mutually exclusive
-			// per chunk — Gemini routinely emits a preamble in the same chunk as the
-			// functionCall part — so these are independent ifs, not an else-if.
-			for await (const chunk of streamResponse) {
-				usage.track(chunk);
-				if (chunk.functionCalls) functionCalls.push(...chunk.functionCalls);
-				for (const text of this._chunkTextParts(chunk)) {
-					fullText += text;
-					yield { type: 'text', text };
-				}
-			}
-
-			usage.commit();
+			const { text, functionCalls } = yield* this._streamRound(streamResponse);
+			streamResponse = null;
+			fullText += text;
 
 			// No function calls — we're done
 			if (functionCalls.length === 0) {
@@ -1037,7 +1084,7 @@ ${lang.codeRules}
 					yield { type: 'code', code: toolInput.code };
 				}
 
-				const { output, type, data } = await this._handleToolCall(toolName, toolInput);
+				const { output, type, data } = await this._runToolCall(toolName, toolInput);
 
 				toolCalls.push(data);
 
@@ -1048,7 +1095,8 @@ ${lang.codeRules}
 						code: data.code || data.command || data.fixedCode,
 						stdout: data.stdout || '',
 						stderr: data.stderr || '',
-						exitCode: data.exitCode ?? 0
+						exitCode: data.exitCode ?? 0,
+						...(data.denied && { denied: true })
 					};
 				}
 
@@ -1059,7 +1107,7 @@ ${lang.codeRules}
 
 				// Emit custom tool event
 				if (type === 'tool') {
-					yield { type: 'tool', toolName, args: data.args, result: data.result, error: data.error };
+					yield { type: 'tool', toolName, args: data.args, result: data.result, error: data.error, ...(data.denied && { denied: true }) };
 				}
 
 				// Track consecutive failures
@@ -1101,10 +1149,26 @@ ${lang.codeRules}
 			if (consecutiveFailures >= this.maxRetries) break;
 		}
 
-		// Max rounds reached, stopped, or retry limit hit
-		let warning = 'Max tool rounds reached';
+		// The loop can exit with a sent-but-unread stream (round limit, retry
+		// limit, or stop() after the send). Read it like any round: the SDK records
+		// the turn only once the stream is consumed, and the [RETRY LIMIT REACHED]
+		// summary, its usage and its history belong to this turn.
+		let pendingCalls = false;
+		if (streamResponse) {
+			const { text, functionCalls } = yield* this._streamRound(streamResponse);
+			fullText += text;
+			pendingCalls = functionCalls.length > 0;
+		}
+
+		// Stopped, retry limit hit, or maxRounds reached. At maxRounds, warn only
+		// when the model still wanted tools; a final text answer is a complete reply.
+		let warning = null;
 		if (this._stopped) warning = 'Agent was stopped';
 		else if (consecutiveFailures >= this.maxRetries) warning = 'Retry limit reached';
+		else if (pendingCalls) {
+			warning = 'Max tool rounds reached';
+			log.warn(`CodeAgent: max rounds (${this.maxRounds}) reached with tool calls pending`);
+		}
 
 		const codeExecutions = toolCalls
 			.filter(tc => tc.tool === 'execute_code' || tc.tool === 'write_and_run_code' || (tc.tool === 'fix_code' && tc.executed))
@@ -1116,7 +1180,7 @@ ${lang.codeRules}
 				exitCode: tc.exitCode ?? 0
 			}));
 
-		yield { type: 'done', fullText, codeExecutions, toolCalls, usage: this.getLastUsage(), warning };
+		yield { type: 'done', fullText, codeExecutions, toolCalls, usage: this.getLastUsage(), ...(warning && { warning }) };
 	}
 
 	// ── Dump ─────────────────────────────────────────────────────────────────

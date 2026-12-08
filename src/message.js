@@ -8,8 +8,8 @@ import { extractJSON } from './json-helpers.js';
 import log from './logger.js';
 
 /**
- * @typedef {import('./types').MessageOptions} MessageOptions
- * @typedef {import('./types').MessageResponse} MessageResponse
+ * @typedef {import('../types').MessageOptions} MessageOptions
+ * @typedef {import('../types').MessageResponse} MessageResponse
  */
 
 /**
@@ -95,7 +95,7 @@ class Message extends BaseGemini {
 	 * @param {Object|string} payload - The message or data to send
 	 * @param {Object} [opts={}] - Per-message options
 	 * @param {Record<string, string>} [opts.labels] - Per-message billing labels
-	 * @param {import('./types').FileInput|import('./types').FileInput[]} [opts.files] - Files sent after the message (strict)
+	 * @param {import('../types').FileInput|import('../types').FileInput[]} [opts.files] - Files sent after the message (strict)
 	 * @returns {Promise<MessageResponse>} Response with text, optional data, and usage
 	 */
 	async send(payload, opts = {}) {
@@ -115,7 +115,7 @@ class Message extends BaseGemini {
 		// from chatConfig alone silently ignored enableGrounding and useCache().
 		const result = await this._withRetry(async () => (await this._ensureClient()).models.generateContent({
 			model: this.modelName,
-			contents: contents,
+			contents,
 			config: {
 				...this._getChatCreateOptions().config,
 				...(this.vertexai && Object.keys(mergedLabels).length > 0 && { labels: mergedLabels })

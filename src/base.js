@@ -13,6 +13,8 @@ import { GoogleAuth } from 'google-auth-library';
 import log from './logger.js';
 import { isJSON } from './json-helpers.js';
 import { toParts } from './files.js';
+import { EFFORT_LEVELS, THINKING_CAPABILITIES, THINKING_SUPPORTED_MODELS, NO_THINKING_MODELS, budgetToThinkingLevel, thinkingCapabilities, clampThinkingLevel } from './thinking.js';
+import { MODEL_PRICING_AS_OF, MODEL_PRICING, MODEL_ALIASES, resolvePricing, computeCost } from './pricing.js';
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
@@ -26,92 +28,6 @@ const DEFAULT_THINKING_CONFIG = {
 };
 
 const DEFAULT_MAX_OUTPUT_TOKENS = 50_000;
-
-/**
- * Effort levels accepted by the cross-package `effort` option.
- * Gemini's wire field is `thinkingConfig.thinkingLevel`. Which levels a model
- * accepts varies per model (see THINKING_CAPABILITIES); `max` is ak-claude-only
- * and maps to the highest level the model accepts.
- */
-const EFFORT_LEVELS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
-
-/** Gemini thinking levels, lowest to highest. */
-const THINKING_LEVEL_ORDER = ['minimal', 'low', 'medium', 'high', 'xhigh'];
-
-const LEVELS_LOW_HIGH = ['low', 'medium', 'high'];
-const LEVELS_LOW_XHIGH = ['low', 'medium', 'high', 'xhigh'];
-const LEVELS_MINIMAL_HIGH = ['minimal', 'low', 'medium', 'high'];
-
-/**
- * Per-model thinking support, first match wins.
- * - `levels`: thinkingLevel values the model accepts (null = no thinkingLevel; budget only)
- * - `budget`: whether the model accepts thinkingBudget
- *
- * Measured live on Vertex 2026-11-19: the API returns a 400 for a level or a
- * budget the model does not accept ("Thinking level is unsupported",
- * "Thinking budget is not supported for this model"). Image / live / tts
- * variants intentionally excluded.
- * @type {Array<{ pattern: RegExp, levels: string[]|null, budget: boolean }>}
- */
-const THINKING_CAPABILITIES = [
-	{ pattern: /^gemini-4-(neon|hydrogen)$/, levels: LEVELS_LOW_XHIGH, budget: false },
-	{ pattern: /^gemini-4-(carbon|argon)$/, levels: LEVELS_LOW_HIGH, budget: false },
-	{ pattern: /^gemini-3\.[78]-flash$/, levels: LEVELS_LOW_HIGH, budget: true },
-	{ pattern: /^gemini-3(\.\d+)?-pro(-preview)?$/, levels: LEVELS_LOW_HIGH, budget: true },
-	{ pattern: /^gemini-3(\.\d+)?-flash(-preview)?$/, levels: LEVELS_MINIMAL_HIGH, budget: true },
-	{ pattern: /^gemini-3(\.\d+)?-flash-lite(-preview)?$/, levels: LEVELS_MINIMAL_HIGH, budget: true },
-	{ pattern: /^gemini-2\.5-pro/, levels: null, budget: true },
-	{ pattern: /^gemini-2\.5-flash(-preview)?$/, levels: null, budget: true },
-	{ pattern: /^gemini-2\.5-flash-lite(-preview)?$/, levels: null, budget: true },
-	{ pattern: /^gemini-2\.0-flash$/, levels: null, budget: true }
-];
-
-/**
- * Translates a legacy thinkingBudget to a thinkingLevel, for models that accept
- * only levels. 0 means "as little thinking as possible"; a negative budget
- * (-1 = dynamic) means "model default", so no level is sent.
- * @param {number} budget
- * @returns {string|undefined}
- */
-function budgetToThinkingLevel(budget) {
-	if (budget < 0) return undefined;
-	if (budget === 0) return 'minimal'; // clamped to the model's lowest level
-	if (budget <= 2048) return 'low';
-	if (budget <= 8192) return 'medium';
-	return 'high';
-}
-
-/** Model families that reject thinkingConfig on generateContent (image, audio, embedding). */
-const NO_THINKING_MODELS = /(image|banana|tts|live|transcribe|embedding|omni)/;
-
-/** Models that support thinking features. Derived from THINKING_CAPABILITIES; kept as an export for compatibility. */
-const THINKING_SUPPORTED_MODELS = THINKING_CAPABILITIES.map(c => c.pattern);
-
-/**
- * Returns the thinking capability entry for a model, or null if the model is not in the table.
- * @param {string} modelName
- * @returns {{ pattern: RegExp, levels: string[]|null, budget: boolean }|null}
- */
-function thinkingCapabilities(modelName) {
-	return THINKING_CAPABILITIES.find(c => c.pattern.test(modelName)) || null;
-}
-
-/**
- * Maps a requested thinking level (or `max`) to one the model accepts.
- * A level below the model's range clamps up to its lowest level; a level above
- * clamps down to its highest. `max` always means the highest accepted level.
- * @param {string} requested - an EFFORT_LEVELS value
- * @param {string[]|null} accepted - levels the model accepts; null = unknown model, pass through
- * @returns {string}
- */
-function clampThinkingLevel(requested, accepted) {
-	if (!accepted) return requested === 'max' ? 'high' : requested;
-	if (requested === 'max') return accepted[accepted.length - 1];
-	if (accepted.includes(requested) || !THINKING_LEVEL_ORDER.includes(requested)) return requested;
-	const idx = THINKING_LEVEL_ORDER.indexOf(requested);
-	const lowest = THINKING_LEVEL_ORDER.indexOf(accepted[0]);
-	return idx < lowest ? accepted[0] : accepted[accepted.length - 1];
-}
 
 /**
  * Default generative model. gemini-3.8-flash is served on Vertex `global` (the
@@ -128,254 +44,15 @@ const DEFAULT_MODEL = 'gemini-3.8-flash';
  */
 const DEFAULT_GEMINI_API_VERSION = 'v1beta';
 
-/** Date the pricing table below was last verified against Google's pricing page. */
-const MODEL_PRICING_AS_OF = '2026-11-20';
-
-/** Context-window size at which tiered models switch to their higher rate. */
-const TIER_THRESHOLD = 200_000;
-
-/**
- * Model pricing per million tokens (Paid Tier Standard, base rate, as of MODEL_PRICING_AS_OF).
- * Source: https://ai.google.dev/gemini-api/docs/pricing
- *
- * Fields:
- * - `input` / `output` — standard per-1M rates (≤200k tier where a model is tiered).
- * - `cachedInput` — per-1M rate for tokens served from a context cache. Omitted when
- *   Google does not publish one; computeCost() then falls back to the full `input`
- *   rate, which OVERSTATES rather than understates cost.
- * - `inputAbove200k` / `outputAbove200k` / `cachedInputAbove200k` — >200k context tier.
- * - `intro: { input, output, cachedInput?, until }` — a promotional rate that applies
- *   up to and including `until` (end of day UTC), after which the base rate takes over.
- *   resolvePricing()/computeCost() accept an `at` option to price a past or future call.
- *
- * NOTES:
- * - Gemma models (e.g. Gemma 4) are intentionally excluded — they are open models with
- *   no paid per-token tier on the Gemini API (Vertex deployments bill by compute).
- * - Image-output tokens on Nano Banana models bill at $30/M (nano-banana-2.1), $60/M (3.1 Flash Image) or $120/M (3 Pro Image).
- *   Only text-input/text-output rates are modelled here; image-output cost is NOT included in estimateCost().
- * - Audio input is more expensive on most models — listed rate covers text/image/video input.
- * - TTS models: `output` IS the audio-output rate. The API reports audio as
- *   candidatesTokenCount (modality AUDIO, 25 tokens per second), so estimateCost()
- *   DOES model audio output for these rows (verified 2026-11-20).
- * - Cache STORAGE ($1.00/1M tokens/hour on Flash tiers, $4.50 on Pro) is time-based and
- *   NOT modelled here — estimatedCost only covers per-token charges.
- * - Vertex non-global endpoints cost 10% more. NOT modelled.
- * - A null result from resolvePricing()/computeCost() means UNKNOWN, not free.
- */
-const MODEL_PRICING = {
-	// Gemini 4 (GA Oct-Nov 2026). Explicit context caching is NOT supported
-	// (`caches.create` returns a 400); cachedInput prices implicit cache hits.
-	// Carbon/Argon intro is a lower list price on the Gemini API. Vertex bills the
-	// full list price and returns 50% as credits, which this table does not model.
-	'gemini-4-carbon': {
-		input: 4.00, output: 20.00, cachedInput: 0.20,
-		intro: { input: 2.00, output: 10.00, cachedInput: 0.10, until: '2026-11-30' }
-	},
-	'gemini-4-argon': {
-		input: 4.00, output: 20.00, cachedInput: 0.20,
-		intro: { input: 2.00, output: 10.00, cachedInput: 0.10, until: '2026-11-30' }
-	},
-	'gemini-4-neon': { input: 3.00, output: 15.00, cachedInput: 0.15 },
-	'gemini-4-hydrogen': { input: 1.50, output: 7.50, cachedInput: 0.075 },
-	// Gemini 3.x stable
-	// 3.8, 3.7 and 3.6 Flash share one rate card, including the promo window that
-	// runs through 2026-12-31 before doubling on 2027-01-01.
-	'gemini-3.8-flash': {
-		input: 1.50, output: 7.50, cachedInput: 0.15,
-		intro: { input: 0.75, output: 3.75, cachedInput: 0.075, until: '2026-12-31' }
-	},
-	'gemini-3.7-flash': {
-		input: 1.50, output: 7.50, cachedInput: 0.15,
-		intro: { input: 0.75, output: 3.75, cachedInput: 0.075, until: '2026-12-31' }
-	},
-	'gemini-3.6-flash': {
-		input: 1.50, output: 7.50, cachedInput: 0.15,
-		intro: { input: 0.75, output: 3.75, cachedInput: 0.075, until: '2026-12-31' }
-	},
-	'gemini-3.5-flash': { input: 1.50, output: 9.00, cachedInput: 0.15 },
-	'gemini-3.5-flash-lite': { input: 0.30, output: 2.50, cachedInput: 0.03 },
-	'gemini-3.1-flash-lite': { input: 0.25, output: 1.50, cachedInput: 0.025 },
-	'gemini-nano-banana-2.1': { input: 1.50, output: 7.50 },        // text-only; image-output is $30/M
-	'gemini-3.1-flash-image': { input: 0.50, output: 3.00 },        // text-only; image-output is $60/M
-	'gemini-3.1-flash-lite-image': { input: 0.25, output: 1.50 },   // text-only; image-output billed separately
-	'gemini-3-pro-image': { input: 2.00, output: 12.00 },           // text-only; image-output is $120/M
-	// Text-to-speech. input = text input; output = AUDIO output (see NOTES).
-	// Read from the live pricing page 2026-11-20.
-	'gemini-3.8-flash-tts': {
-		input: 1.00, output: 18.00,
-		intro: { input: 0.50, output: 9.00, until: '2026-12-31' }
-	},
-	'gemini-3.8-flash-lite-tts': {
-		input: 1.00, output: 12.00,
-		intro: { input: 0.50, output: 6.00, until: '2026-12-31' }
-	},
-	'gemini-3.1-flash-tts-preview': { input: 1.00, output: 20.00 },
-	'gemini-2.5-flash-preview-tts': { input: 0.50, output: 10.00 },
-	'gemini-2.5-pro-preview-tts': { input: 1.00, output: 20.00 },
-	// Gemini 3.x preview
-	'gemini-3.1-pro-preview': {
-		input: 2.00, output: 12.00, cachedInput: 0.20,
-		inputAbove200k: 4.00, outputAbove200k: 18.00, cachedInputAbove200k: 0.40
-	},
-	'gemini-3-pro-preview': { input: 2.00, output: 12.00 },   // ≤200k tier; launch rate (superseded by 3.1, off the pricing page)
-	'gemini-3-flash-preview': { input: 0.50, output: 3.00, cachedInput: 0.05 },
-	'gemini-3.1-flash-lite-preview': { input: 0.25, output: 1.50, cachedInput: 0.025 },
-	'gemini-3.1-flash-image-preview': { input: 0.50, output: 3.00 }, // text-only; image-output is $60/M
-	'gemini-3-pro-image-preview': { input: 2.00, output: 12.00 },   // text-only; image-output is $120/M
-	// Gemini 2.5 stable
-	'gemini-2.5-flash': { input: 0.30, output: 2.50, cachedInput: 0.03 },
-	'gemini-2.5-flash-lite': { input: 0.10, output: 0.40, cachedInput: 0.01 },
-	'gemini-2.5-pro': {
-		input: 1.25, output: 10.00, cachedInput: 0.125,
-		inputAbove200k: 2.50, outputAbove200k: 15.00, cachedInputAbove200k: 0.25
-	},
-	'gemini-2.5-flash-image': { input: 0.30, output: 0 }, // image-output is ~$0.039/image (1290 tokens)
-	// Deprecated but kept for back-compat (shut down June 2026)
-	'gemini-2.0-flash': { input: 0.10, output: 0.40 },
-	'gemini-2.0-flash-lite': { input: 0.02, output: 0.10 },
-	// Embeddings
-	'gemini-embedding-001': { input: 0.15, output: 0 },
-	'gemini-embedding-2': { input: 0.20, output: 0 },         // text input; image/audio/video input not modelled
-	'gemini-embedding-2-preview': { input: 0.20, output: 0 } // reroutes to gemini-embedding-2 since 2026-11-06
-};
-
-/**
- * Alias → canonical model id map for pricing resolution.
- * Google publishes floating `-latest` aliases that resolve server-side to a
- * concrete model; they never appear in MODEL_PRICING directly. Map them to the
- * canonical id whose rate they currently bill at so estimatedCost can resolve.
- *
- * These go stale whenever Google rotates an alias. Prefer the model id the API
- * ECHOES (`response.modelVersion`) over the alias you requested — `_estimatedCost`
- * already does this, and alias resolution is logged at debug level.
- */
-const MODEL_ALIASES = {
-	'gemini-flash-latest': 'gemini-3.8-flash',
-	'gemini-pro-latest': 'gemini-3.1-pro-preview',
-	'gemini-flash-lite-latest': 'gemini-3.5-flash-lite'
-};
-
-/**
- * Applies an active `intro` promotional window to a pricing entry.
- * The window is inclusive of `until`, compared at end-of-day UTC.
- * Mirrors ak-claude's `_applyIntroPricing`, plus `cachedInput` — Google discounts
- * the cached rate alongside input/output during a promo.
- * @param {any} entry
- * @param {Date|string|number} [at]
- * @returns {any}
- * @private
- */
-function _applyIntroPricing(entry, at) {
-	if (!entry?.intro) return entry;
-	const now = at === undefined ? new Date() : new Date(at);
-	const until = new Date(`${entry.intro.until}T23:59:59.999Z`);
-	if (Number.isNaN(now.getTime()) || now > until) return entry;
-	return {
-		...entry,
-		input: entry.intro.input,
-		output: entry.intro.output,
-		...(entry.intro.cachedInput !== undefined && { cachedInput: entry.intro.cachedInput }),
-		introUntil: entry.intro.until
-	};
-}
-
-/**
- * Resolves pricing for a model id, following `-latest` aliases.
- * A null result means pricing is UNKNOWN, not free.
- * @param {string|null|undefined} modelId
- * @param {Object} [opts={}]
- * @param {Date|string|number} [opts.at] - Point in time for promotional pricing. Defaults to now.
- * @returns {{ input: number, output: number, cachedInput?: number, inputAbove200k?: number, outputAbove200k?: number, cachedInputAbove200k?: number, intro?: Object, introUntil?: string, tierThreshold: number, asOf: string }|null}
- */
-function resolvePricing(modelId, opts = {}) {
-	const entry = _lookupPricing(modelId);
-	if (!entry) return null;
-	return { ..._applyIntroPricing(entry, opts.at), tierThreshold: TIER_THRESHOLD, asOf: MODEL_PRICING_AS_OF };
-}
-
-/**
- * Raw table lookup with alias + pinned-build fallback. No asOf/tier decoration.
- * @param {string|null|undefined} modelId
- * @returns {any|null}
- * @private
- */
-function _lookupPricing(modelId) {
-	if (!modelId) return null;
-	const tryKey = (id) => {
-		if (MODEL_PRICING[id]) return MODEL_PRICING[id];
-		const alias = MODEL_ALIASES[id];
-		if (alias && MODEL_PRICING[alias]) {
-			log.debug(`Pricing: alias "${id}" resolved to "${alias}". If Google has rotated this alias the rate may be wrong — prefer the echoed modelVersion.`);
-			return MODEL_PRICING[alias];
-		}
-		return null;
-	};
-	let hit = tryKey(modelId);
-	if (hit) return hit;
-	// The API echoes a pinned build in modelVersion (e.g. 'gemini-2.5-flash-001',
-	// 'gemini-3-flash-preview-09-2025') even when you request the bare id. Peel
-	// trailing '-<digits>' groups and retry until a priced id matches.
-	let stripped = modelId;
-	while (true) {
-		const next = stripped.replace(/-\d{2,}$/, '');
-		if (next === stripped) break;
-		stripped = next;
-		hit = tryKey(stripped);
-		if (hit) return hit;
-	}
-	return null;
-}
-
-/**
- * Computes estimated USD cost from token counts using MODEL_PRICING.
- * Thinking ("thoughts") tokens are billed at the output rate.
- *
- * IMPORTANT: Gemini's `promptTokenCount` INCLUDES `cachedContentTokenCount`, so
- * cached tokens are SUBTRACTED from promptTokens and re-billed at the discounted
- * cached rate. (ak-claude is the opposite — Anthropic's `input_tokens` excludes
- * cache tokens and they are added on top. Do not "unify" these.)
- *
- * When a model has no published `cachedInput` rate, cached tokens bill at the full
- * input rate — an overestimate, never an underestimate.
- *
- * Cache STORAGE (per token-hour) is not modelled.
- *
- * @param {string|null|undefined} modelId
- * @param {number} promptTokens - Total prompt tokens as reported by the API (INCLUDES cached tokens)
- * @param {number} responseTokens
- * @param {number} [thoughtsTokens=0] - Thinking tokens (billed at output rate)
- * @param {number} [cachedTokens=0] - Tokens served from a context cache (subset of promptTokens)
- * @param {Object} [opts={}]
- * @param {Date|string|number} [opts.at] - Point in time for promotional pricing. Defaults to now.
- * @returns {number|null} Cost in USD, or null when pricing is UNKNOWN (not free).
- */
-function computeCost(modelId, promptTokens, responseTokens, thoughtsTokens = 0, cachedTokens = 0, opts = {}) {
-	const pricing = resolvePricing(modelId, { at: opts.at });
-	if (!pricing) return null;
-
-	const above = (promptTokens || 0) > TIER_THRESHOLD;
-	const inputRate = (above && pricing.inputAbove200k) || pricing.input;
-	const outputRate = (above && pricing.outputAbove200k) || pricing.output;
-	const cachedRate = above
-		? (pricing.cachedInputAbove200k ?? pricing.cachedInput ?? inputRate)
-		: (pricing.cachedInput ?? inputRate);
-
-	const cached = Math.max(0, Math.min(cachedTokens || 0, promptTokens || 0));
-	const billablePrompt = Math.max(0, (promptTokens || 0) - cached);
-
-	return (billablePrompt / 1_000_000) * inputRate
-		+ (cached / 1_000_000) * cachedRate
-		+ (((responseTokens || 0) + (thoughtsTokens || 0)) / 1_000_000) * outputRate;
-}
 
 export { DEFAULT_SAFETY_SETTINGS, DEFAULT_THINKING_CONFIG, THINKING_SUPPORTED_MODELS, THINKING_CAPABILITIES, thinkingCapabilities, DEFAULT_MODEL, DEFAULT_GEMINI_API_VERSION, MODEL_PRICING, MODEL_PRICING_AS_OF, MODEL_ALIASES, DEFAULT_MAX_OUTPUT_TOKENS, EFFORT_LEVELS, resolvePricing, computeCost };
 
 // ── BaseGemini Class ─────────────────────────────────────────────────────────
 
 /**
- * @typedef {import('./types').BaseGeminiOptions} BaseGeminiOptions
- * @typedef {import('./types').UsageData} UsageData
- * @typedef {import('./types').TransformationExample} TransformationExample
+ * @typedef {import('../types').BaseGeminiOptions} BaseGeminiOptions
+ * @typedef {import('../types').UsageData} UsageData
+ * @typedef {import('../types').TransformationExample} TransformationExample
  */
 
 /**
@@ -627,7 +304,7 @@ class BaseGemini {
 			await this.genAIClient.models.list();
 			log.debug(`${this.constructor.name}: API connection successful.`);
 		} catch (e) {
-			throw new Error(`${this.constructor.name} initialization failed: ${e.message}`);
+			throw new Error(`${this.constructor.name} initialization failed: ${e.message}`, { cause: e });
 		}
 	}
 
@@ -648,21 +325,92 @@ class BaseGemini {
 			history: []
 		};
 
-		// A cache already carries its own systemInstruction and the API rejects a
-		// duplicate. Strip it at request-build time rather than mutating chatConfig:
-		// useCache() used to `delete this.chatConfig.systemInstruction`, which was
-		// one-way, so detaching the cache (deleteCache, or cachedContent = null)
-		// left the instance with no cache AND no system prompt.
-		if (this.cachedContent) delete opts.config.systemInstruction;
-
 		// Merge grounding into tools (preserving existing tools like functionDeclarations)
-		if (this.enableGrounding) {
-			const existingTools = opts.config.tools || [];
-			opts.config.tools = [...existingTools, { googleSearch: this.groundingConfig }];
-			log.debug('Search grounding ENABLED (WARNING: costs $35/1k queries)');
+		const tools = this._requestTools();
+		if (tools.length > 0) opts.config.tools = tools;
+		if (this.enableGrounding) log.debug('Search grounding ENABLED (WARNING: Gemini 3+ bills $14 per 1k search queries after the free tier)');
+
+		// A cache carries its own systemInstruction, tools and toolConfig, and the
+		// API rejects a request that also sets them (Vertex 400: "Tool config, tools
+		// and system instruction should not be set in the request when using cached
+		// content."). createCache() copies them into the cache. Strip them at
+		// request-build time rather than mutating chatConfig, so detaching the
+		// cache (deleteCache, or cachedContent = null) restores them.
+		if (this.cachedContent) {
+			this._warnCacheHidesTools();
+			delete opts.config.systemInstruction;
+			delete opts.config.tools;
+			delete opts.config.toolConfig;
 		}
 
 		return opts;
+	}
+
+	/**
+	 * Warns once per instance that an attached cache replaces the instance's
+	 * tools (function declarations and grounding). Log only.
+	 * @protected
+	 */
+	_warnCacheHidesTools() {
+		if (this._warnedCacheHidesTools || this._requestTools().length === 0) return;
+		this._warnedCacheHidesTools = true;
+		log.warn('cachedContent is attached: tools are not sent with requests; they must be inside the cache (createCache() copies them)');
+	}
+
+	/**
+	 * The `tools` array a request carries when no cache is attached: the
+	 * instance's function declarations plus the Google Search grounding tool.
+	 * @returns {Array<Object>}
+	 * @protected
+	 */
+	_requestTools() {
+		const tools = [...(this.chatConfig.tools || [])];
+		if (this.enableGrounding) tools.push({ googleSearch: this.groundingConfig });
+		return tools;
+	}
+
+	/**
+	 * Recreates the chat session from the current config, KEEPING its history
+	 * (seeded examples and conversation). Use after a config change (system
+	 * prompt, grounding, cache) — `init(true)` starts an empty session.
+	 * Creates the session when none exists yet.
+	 * @returns {Promise<void>}
+	 * @protected
+	 */
+	async _rebuildChatSession() {
+		if (!this.chatSession) {
+			await this.init();
+			return;
+		}
+		this.chatSession = this._createChatSession(this.chatSession.getHistory());
+	}
+
+	/**
+	 * Consumes one streamed round: yields a `text` event per text part, records
+	 * the round's usage (track every chunk, commit at the end), and returns the
+	 * round's text and function calls. Reading the stream to the end is also
+	 * what makes `@google/genai` record the turn in history.
+	 * @param {AsyncIterable<any>} streamResponse
+	 * @returns {AsyncGenerator<{ type: 'text', text: string }, { text: string, functionCalls: Array<any> }, undefined>}
+	 * @protected
+	 */
+	async *_streamRound(streamResponse) {
+		const functionCalls = [];
+		let text = '';
+		const usage = this._streamUsage();
+		// Text and function calls are NOT mutually exclusive per chunk — Gemini
+		// routinely emits a preamble in the same chunk as the functionCall part —
+		// so these are independent ifs, not an else-if.
+		for await (const chunk of streamResponse) {
+			usage.track(chunk);
+			if (chunk.functionCalls) functionCalls.push(...chunk.functionCalls);
+			for (const part of this._chunkTextParts(chunk)) {
+				text += part;
+				yield { type: 'text', text: part };
+			}
+		}
+		usage.commit();
+		return { text, functionCalls };
 	}
 
 	/**
@@ -839,15 +587,15 @@ class BaseGemini {
 			const answerValue = example[answerKey] || "";
 			const explanationValue = example[explanationKey] || "";
 			let userText = "";
-			let modelResponse = {};
+			const modelResponse = {};
 
 			if (contextValue) {
-				let contextText = isJSON(contextValue) ? JSON.stringify(contextValue, null, 2) : contextValue;
+				const contextText = isJSON(contextValue) ? JSON.stringify(contextValue, null, 2) : contextValue;
 				userText += `CONTEXT:\n${contextText}\n\n`;
 			}
 
 			if (promptValue) {
-				let promptText = isJSON(promptValue) ? JSON.stringify(promptValue, null, 2) : promptValue;
+				const promptText = isJSON(promptValue) ? JSON.stringify(promptValue, null, 2) : promptValue;
 				userText += promptText;
 			}
 
@@ -905,7 +653,8 @@ class BaseGemini {
 			timestamp: Date.now(),
 			groundingMetadata: response.candidates?.[0]?.groundingMetadata || null,
 			modelStatus,
-			trafficType: response.usageMetadata?.trafficType || null
+			trafficType: response.usageMetadata?.trafficType || null,
+			serviceTier: response.usageMetadata?.serviceTier || null
 		};
 		if (modelStatus === 'DEPRECATED' && !this._deprecationWarned) {
 			log.warn(`Model "${this.modelName}" is marked DEPRECATED by Google. Plan migration.`);
@@ -1041,6 +790,7 @@ class BaseGemini {
 			groundingMetadata: meta.groundingMetadata || null,
 			modelStatus: meta.modelStatus || null,
 			trafficType: meta.trafficType || null,
+			serviceTier: meta.serviceTier || null,
 			estimatedCost: this._estimatedCost(meta.modelVersion, promptTokens, responseTokens, thoughtsTokens, cachedTokens),
 			files: this._lastUploadedFiles || []
 		};
@@ -1096,6 +846,7 @@ class BaseGemini {
 			groundingMetadata: response?.candidates?.[0]?.groundingMetadata || null,
 			modelStatus: response?.modelStatus || null,
 			trafficType: response?.usageMetadata?.trafficType || null,
+			serviceTier: response?.usageMetadata?.serviceTier || null,
 			estimatedCost: this._estimatedCost(modelVersion, promptTokens, responseTokens, thoughtsTokens, cachedTokens, modelName)
 		};
 	}
@@ -1149,7 +900,7 @@ class BaseGemini {
 		return {
 			inputTokens: tokenInfo.inputTokens,
 			model: this.modelName,
-			pricing: pricing,
+			pricing,
 			estimatedInputCost: pricing ? (tokenInfo.inputTokens / 1_000_000) * pricing.input : null,
 			note: pricing
 				? 'Cost is for input tokens only; output cost depends on response length'
@@ -1167,9 +918,11 @@ class BaseGemini {
 	 * @param {string} [config.ttl] - Time-to-live (e.g., '3600s')
 	 * @param {string} [config.displayName] - Human-readable name
 	 * @param {Array} [config.contents] - Content to cache
-	 * @param {string} [config.systemInstruction] - System prompt to cache (defaults to this.systemPrompt)
-	 * @param {Array} [config.tools] - Tools to cache
-	 * @param {Object} [config.toolConfig] - Tool configuration to cache
+	 * @param {string} [config.systemInstruction] - System prompt to cache (defaults to the instance's
+	 *   request-time system instruction, `chatConfig.systemInstruction`, e.g. CodeAgent's built prompt;
+	 *   falls back to this.systemPrompt)
+	 * @param {Array} [config.tools] - Tools to cache (defaults to this instance's tools, including grounding)
+	 * @param {Object} [config.toolConfig] - Tool configuration to cache (defaults to this instance's toolConfig)
 	 * @returns {Promise<Object>} The created cache resource
 	 */
 	async createCache(config = {}) {
@@ -1177,11 +930,19 @@ class BaseGemini {
 		if (config.ttl) cacheConfig.ttl = config.ttl;
 		if (config.displayName) cacheConfig.displayName = config.displayName;
 		if (config.contents) cacheConfig.contents = config.contents;
-		if (config.tools) cacheConfig.tools = config.tools;
-		if (config.toolConfig) cacheConfig.toolConfig = config.toolConfig;
+		// Requests with a cache attached may not carry tools/toolConfig (see
+		// _getChatCreateOptions), so the cache must hold the instance's own.
+		const tools = config.tools ?? this._requestTools();
+		if (tools.length > 0) cacheConfig.tools = tools;
+		const toolConfig = config.toolConfig ?? this.chatConfig.toolConfig;
+		if (toolConfig) cacheConfig.toolConfig = toolConfig;
 
-		// Auto-populate systemInstruction from instance if not provided
-		const sysInstruction = config.systemInstruction !== undefined ? config.systemInstruction : this.systemPrompt;
+		// Auto-populate systemInstruction from instance if not provided. Prefer the
+		// one requests actually carry (chatConfig.systemInstruction): subclasses
+		// such as CodeAgent build it from more than the raw systemPrompt option.
+		const sysInstruction = config.systemInstruction !== undefined
+			? config.systemInstruction
+			: (this.chatConfig.systemInstruction ?? this.systemPrompt);
 		if (sysInstruction) cacheConfig.systemInstruction = sysInstruction;
 
 		const client = await this._ensureClient();
@@ -1239,7 +1000,8 @@ class BaseGemini {
 
 	/**
 	 * Deletes a cached content resource.
-	 * Clears this.cachedContent if it matches the deleted cache.
+	 * Clears this.cachedContent if it matches the deleted cache, and rebuilds the
+	 * live chat session (history kept) without it.
 	 * @param {string} cacheName - Server-generated resource name
 	 * @returns {Promise<void>}
 	 */
@@ -1249,21 +1011,26 @@ class BaseGemini {
 		log.debug(`Cache deleted: ${cacheName}`);
 		if (this.cachedContent === cacheName) {
 			this.cachedContent = null;
+			// The live session still holds the deleted cache in its config. Rebuild
+			// it (keeping history) so the next send restores systemInstruction/tools.
+			if (this.chatSession) await this._rebuildChatSession();
 		}
 	}
 
 	/**
-	 * Sets the cached content for this instance and reinitializes the session.
+	 * Sets the cached content for this instance and rebuilds the live session (history and seeded examples kept).
 	 * @param {string} cacheName - Server-generated cache resource name
 	 * @returns {Promise<void>}
 	 */
 	async useCache(cacheName) {
 		this.cachedContent = cacheName;
+		this._warnCacheHidesTools();
 		// systemInstruction is stripped at request-build time by
 		// _getChatCreateOptions() while a cache is attached — NOT deleted from
 		// chatConfig, so detaching the cache restores the system prompt.
+		// Rebuild (not init(true)) so history and seeded examples survive.
 		if (this.chatSession) {
-			await this.init(true);
+			await this._rebuildChatSession();
 		}
 		log.debug(`Using cache: ${cacheName}`);
 	}
@@ -1284,8 +1051,28 @@ class BaseGemini {
 	}
 
 	/**
-	 * Wraps an async function with automatic retry on 429 (RESOURCE_EXHAUSTED) errors.
-	 * Uses exponential backoff with jitter. Non-429 errors are rethrown immediately.
+	 * Detects a 503 / UNAVAILABLE error ("model is experiencing high demand") or a
+	 * 529 ("overloaded"; @google/genai 3.8 lists it as retryable from 2027-01-15).
+	 * Both are transient: Google returns them under load, and the same request
+	 * succeeds later.
+	 * @param {Error} error
+	 * @returns {boolean}
+	 * @private
+	 */
+	_is503Error(error) {
+		const /** @type {any} */ e = error;
+		for (const code of [503, 529]) {
+			if (e.status === code || e.code === code || e.httpStatusCode === code) return true;
+		}
+		return (e.message || '').includes('"UNAVAILABLE"');
+	}
+
+	/**
+	 * Wraps an async function with automatic retry on 429 (RESOURCE_EXHAUSTED),
+	 * 503 (UNAVAILABLE) and 529 (overloaded) errors. All are transient; the SDK retries nothing because
+	 * ak-gemini passes no `httpOptions.retryOptions`. Uses exponential backoff with
+	 * jitter. Every other error is rethrown immediately. A failed chat send records
+	 * no history turn, so retrying it is safe.
 	 * @param {() => Promise<T>} fn - The async function to execute
 	 * @returns {Promise<T>}
 	 * @template T
@@ -1297,10 +1084,12 @@ class BaseGemini {
 			try {
 				return await fn();
 			} catch (error) {
-				if (!this._is429Error(error) || attempt >= maxAttempts) throw error;
+				const is429 = this._is429Error(error);
+				if ((!is429 && !this._is503Error(error)) || attempt >= maxAttempts) throw error;
 				const jitter = Math.random() * 500;
 				const delay = this.resourceExhaustedDelay * Math.pow(2, attempt) + jitter;
-				log.warn(`Rate limited (429). Retrying in ${Math.round(delay)}ms (attempt ${attempt + 1}/${maxAttempts})...`);
+				const reason = is429 ? 'Rate limited (429)' : `Model unavailable (${/** @type {any} */ (error).status ?? 503})`;
+				log.warn(`${reason}. Retrying in ${Math.round(delay)}ms (attempt ${attempt + 1}/${maxAttempts})...`);
 				await new Promise(r => setTimeout(r, delay));
 			}
 		}

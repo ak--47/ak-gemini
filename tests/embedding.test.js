@@ -3,6 +3,8 @@ import { BASE_OPTIONS as AUTH_BASE } from './auth-helper.js';
 
 const BASE_OPTIONS = {
 	...AUTH_BASE,
+	// gemini-embedding-001 is served on Vertex from us-central1 only (global and us 404, measured 2026-12-08).
+	location: 'us-central1',
 	modelName: 'gemini-embedding-001'
 };
 
@@ -41,7 +43,9 @@ describe('Embedding', () => {
 			expect(e.autoTruncate).toBe(true);
 		});
 
-		it.skip('should throw on missing API key (skipped — Vertex mode)', () => {});
+		it('should throw on missing API key', () => {
+			expect(() => new Embedding({ logLevel: 'warn' })).toThrow(/Missing Gemini API key/);
+		});
 	});
 
 	// ── init() ──────────────────────────────────────────────────────────────
@@ -68,7 +72,10 @@ describe('Embedding', () => {
 			expect(e._initialized).toBe(true);
 		});
 
-		it.skip('should throw on invalid API key (skipped — Vertex mode)', async () => {});
+		it('should throw on invalid API key when healthCheck is on (Gemini API)', async () => {
+			const e = new Embedding({ apiKey: 'invalid-key-for-tests', healthCheck: true, logLevel: 'warn' });
+			await expect(e.init()).rejects.toThrow(/initialization failed/);
+		});
 
 		it('should auto-init on embed()', async () => {
 			const e = new Embedding({ ...BASE_OPTIONS });

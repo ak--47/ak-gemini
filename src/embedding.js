@@ -20,7 +20,7 @@ import log from './logger.js';
 export default class Embedding extends BaseGemini {
 
 	/**
-	 * @param {import('./types.d.ts').EmbeddingOptions} [options={}]
+	 * @param {import('../types.d.ts').EmbeddingOptions} [options={}]
 	 */
 	constructor(options = {}) {
 		// Embeddings use a different model family — default to gemini-embedding-001
@@ -39,6 +39,11 @@ export default class Embedding extends BaseGemini {
 		this.title = options.title || null;
 		this.outputDimensionality = options.outputDimensionality || null;
 		this.autoTruncate = options.autoTruncate ?? true;
+		// autoTruncate is a Vertex-only parameter; @google/genai throws if it is
+		// sent to the Gemini API, so it is only sent on Vertex (see _buildConfig).
+		if (!this.vertexai && options.autoTruncate !== undefined) {
+			log.warn('Embedding: autoTruncate is supported on Vertex AI only; ignored on the Gemini API.');
+		}
 
 		log.debug(`Embedding created with model: ${this.modelName}`);
 	}
@@ -78,6 +83,7 @@ export default class Embedding extends BaseGemini {
 		if (taskType) config.taskType = taskType;
 		if (title) config.title = title;
 		if (dims) config.outputDimensionality = dims;
+		if (this.vertexai) config.autoTruncate = this.autoTruncate;
 
 		return config;
 	}
@@ -90,7 +96,7 @@ export default class Embedding extends BaseGemini {
 	 * @param {string} [config.title] - Override title
 	 * @param {number} [config.outputDimensionality] - Override dimensions
 
-	 * @returns {Promise<import('./types.d.ts').EmbeddingResult>} The embedding result
+	 * @returns {Promise<import('../types.d.ts').EmbeddingResult>} The embedding result
 	 */
 	async embed(text, config = {}) {
 		if (!this._initialized) await this.init();
@@ -112,7 +118,7 @@ export default class Embedding extends BaseGemini {
 	 * @param {string} [config.title] - Override title
 	 * @param {number} [config.outputDimensionality] - Override dimensions
 
-	 * @returns {Promise<import('./types.d.ts').EmbeddingResult[]>} Array of embedding results
+	 * @returns {Promise<import('../types.d.ts').EmbeddingResult[]>} Array of embedding results
 	 */
 	async embedBatch(texts, config = {}) {
 		if (!this._initialized) await this.init();

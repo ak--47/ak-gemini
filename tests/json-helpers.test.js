@@ -1,5 +1,5 @@
-import { extractJSON, attemptJSONRecovery } from '../json-helpers.js';
-import { isJSON, isJSONStr } from '../json-helpers.js';
+import { extractJSON, attemptJSONRecovery } from '../src/json-helpers.js';
+import { isJSON, isJSONStr } from '../src/json-helpers.js';
 
 describe('json-helpers', () => {
 
