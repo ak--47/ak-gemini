@@ -2,7 +2,7 @@ import { RagAgent } from '../index.js';
 import { join } from 'node:path';
 import { writeFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { BASE_OPTIONS as AUTH_BASE } from './auth-helper.js';
+import { BASE_OPTIONS as AUTH_BASE, API_KEY_OPTIONS, describeIfApiKey } from './auth-helper.js';
 
 const BASE_OPTIONS = {
 	...AUTH_BASE,
@@ -181,11 +181,13 @@ describe('RagAgent', () => {
 	});
 
 	// ── Remote Files (via Files API) ────────────────────────────────────────
-	// SKIPPED: the Files API does not exist on Vertex AI ("does not support
-	// uploading files — share files through a GCS bucket"), and auth-helper is
-	// Vertex-only. Re-enable if tests ever run in GEMINI_API_KEY mode.
+	// The Files API does not exist on Vertex AI ("does not support uploading
+	// files — share files through a GCS bucket"), so these run on the Gemini
+	// API with GEMINI_API_KEY from .env, and skip when it is absent.
 
-	describe.skip('remoteFiles', () => {
+	describeIfApiKey('remoteFiles (Gemini API — needs GEMINI_API_KEY in .env)', () => {
+		const BASE_OPTIONS = { ...API_KEY_OPTIONS, modelName: 'gemini-2.5-flash' };
+
 		it('should upload remote files and seed chat history', async () => {
 			const agent = new RagAgent({
 				...BASE_OPTIONS,

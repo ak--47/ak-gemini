@@ -66,12 +66,12 @@ __export(index_exports, {
 });
 module.exports = __toCommonJS(index_exports);
 
-// base.js
+// src/base.js
 var import_dotenv = __toESM(require("dotenv"), 1);
 var import_genai = require("@google/genai");
 var import_google_auth_library = require("google-auth-library");
 
-// logger.js
+// src/logger.js
 var import_pino = __toESM(require("pino"), 1);
 var isDev = process.env.NODE_ENV !== "production";
 var logger = (0, import_pino.default)({
@@ -88,7 +88,7 @@ var logger = (0, import_pino.default)({
 });
 var logger_default = logger;
 
-// json-helpers.js
+// src/json-helpers.js
 function isJSON(data) {
   try {
     const attempt = JSON.stringify(data);
@@ -98,7 +98,7 @@ function isJSON(data) {
       }
     }
     return false;
-  } catch (e) {
+  } catch {
     return false;
   }
 }
@@ -108,7 +108,7 @@ function isJSONStr(string) {
     const result = JSON.parse(string);
     const type = Object.prototype.toString.call(result);
     return type === "[object Object]" || type === "[object Array]";
-  } catch (err) {
+  } catch {
     return false;
   }
 }
@@ -116,7 +116,7 @@ function attemptJSONRecovery(text, maxAttempts = 100) {
   if (!text || typeof text !== "string") return null;
   try {
     return JSON.parse(text);
-  } catch (e) {
+  } catch {
   }
   let workingText = text.trim();
   let braces = 0;
@@ -163,7 +163,7 @@ function attemptJSONRecovery(text, maxAttempts = 100) {
         logger_default.warn(`JSON response appears truncated (possibly hit maxOutputTokens limit). Recovered by adding closing characters.`);
       }
       return result;
-    } catch (e) {
+    } catch {
     }
   }
   for (let i = 0; i < maxAttempts && workingText.length > 2; i++) {
@@ -200,7 +200,7 @@ function attemptJSONRecovery(text, maxAttempts = 100) {
           logger_default.warn(`JSON response appears truncated (possibly hit maxOutputTokens limit). Recovered by removing ${i + 1} characters from the end.`);
         }
         return result;
-      } catch (e) {
+      } catch {
       }
     }
     if (i > 5) {
@@ -222,7 +222,7 @@ function attemptJSONRecovery(text, maxAttempts = 100) {
           logger_default.warn(`JSON response appears truncated (possibly hit maxOutputTokens limit). Recovered by adding closing characters.`);
         }
         return result;
-      } catch (e) {
+      } catch {
       }
     }
   }
@@ -403,7 +403,7 @@ function extractJSON(text) {
   throw new Error(`Could not extract valid JSON from model response. Response preview: ${text.substring(0, 200)}...`);
 }
 
-// files.js
+// src/files.js
 var import_promises = require("node:fs/promises");
 var import_node_path = require("node:path");
 var TEXT_MIME_TYPES = {
@@ -731,17 +731,7 @@ function wavToPcm(wav) {
   throw new Error("WAV file has no data chunk.");
 }
 
-// base.js
-import_dotenv.default.config({ quiet: true });
-var { NODE_ENV = "unknown", LOG_LEVEL = "" } = process.env;
-var DEFAULT_SAFETY_SETTINGS = [
-  { category: import_genai.HarmCategory.HARM_CATEGORY_HARASSMENT, threshold: import_genai.HarmBlockThreshold.BLOCK_NONE },
-  { category: import_genai.HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT, threshold: import_genai.HarmBlockThreshold.BLOCK_NONE }
-];
-var DEFAULT_THINKING_CONFIG = {
-  thinkingBudget: 0
-};
-var DEFAULT_MAX_OUTPUT_TOKENS = 5e4;
+// src/thinking.js
 var EFFORT_LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"];
 var THINKING_LEVEL_ORDER = ["minimal", "low", "medium", "high", "xhigh"];
 var LEVELS_LOW_HIGH = ["low", "medium", "high"];
@@ -779,8 +769,8 @@ function clampThinkingLevel(requested, accepted) {
   const lowest = THINKING_LEVEL_ORDER.indexOf(accepted[0]);
   return idx < lowest ? accepted[0] : accepted[accepted.length - 1];
 }
-var DEFAULT_MODEL = "gemini-3.8-flash";
-var DEFAULT_GEMINI_API_VERSION = "v1beta";
+
+// src/pricing.js
 var MODEL_PRICING_AS_OF = "2026-11-20";
 var TIER_THRESHOLD = 2e5;
 var MODEL_PRICING = {
@@ -946,6 +936,20 @@ function computeCost(modelId, promptTokens, responseTokens, thoughtsTokens = 0, 
   const billablePrompt = Math.max(0, (promptTokens || 0) - cached);
   return billablePrompt / 1e6 * inputRate + cached / 1e6 * cachedRate + ((responseTokens || 0) + (thoughtsTokens || 0)) / 1e6 * outputRate;
 }
+
+// src/base.js
+import_dotenv.default.config({ quiet: true });
+var { NODE_ENV = "unknown", LOG_LEVEL = "" } = process.env;
+var DEFAULT_SAFETY_SETTINGS = [
+  { category: import_genai.HarmCategory.HARM_CATEGORY_HARASSMENT, threshold: import_genai.HarmBlockThreshold.BLOCK_NONE },
+  { category: import_genai.HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT, threshold: import_genai.HarmBlockThreshold.BLOCK_NONE }
+];
+var DEFAULT_THINKING_CONFIG = {
+  thinkingBudget: 0
+};
+var DEFAULT_MAX_OUTPUT_TOKENS = 5e4;
+var DEFAULT_MODEL = "gemini-3.8-flash";
+var DEFAULT_GEMINI_API_VERSION = "v1beta";
 var BaseGemini = class {
   /**
    * @param {BaseGeminiOptions} [options={}]
@@ -1117,7 +1121,7 @@ var BaseGemini = class {
       await this.genAIClient.models.list();
       logger_default.debug(`${this.constructor.name}: API connection successful.`);
     } catch (e) {
-      throw new Error(`${this.constructor.name} initialization failed: ${e.message}`);
+      throw new Error(`${this.constructor.name} initialization failed: ${e.message}`, { cause: e });
     }
   }
   /**
@@ -1136,13 +1140,76 @@ var BaseGemini = class {
       },
       history: []
     };
-    if (this.cachedContent) delete opts.config.systemInstruction;
-    if (this.enableGrounding) {
-      const existingTools = opts.config.tools || [];
-      opts.config.tools = [...existingTools, { googleSearch: this.groundingConfig }];
-      logger_default.debug("Search grounding ENABLED (WARNING: costs $35/1k queries)");
+    const tools = this._requestTools();
+    if (tools.length > 0) opts.config.tools = tools;
+    if (this.enableGrounding) logger_default.debug("Search grounding ENABLED (WARNING: Gemini 3+ bills $14 per 1k search queries after the free tier)");
+    if (this.cachedContent) {
+      this._warnCacheHidesTools();
+      delete opts.config.systemInstruction;
+      delete opts.config.tools;
+      delete opts.config.toolConfig;
     }
     return opts;
+  }
+  /**
+   * Warns once per instance that an attached cache replaces the instance's
+   * tools (function declarations and grounding). Log only.
+   * @protected
+   */
+  _warnCacheHidesTools() {
+    if (this._warnedCacheHidesTools || this._requestTools().length === 0) return;
+    this._warnedCacheHidesTools = true;
+    logger_default.warn("cachedContent is attached: tools are not sent with requests; they must be inside the cache (createCache() copies them)");
+  }
+  /**
+   * The `tools` array a request carries when no cache is attached: the
+   * instance's function declarations plus the Google Search grounding tool.
+   * @returns {Array<Object>}
+   * @protected
+   */
+  _requestTools() {
+    const tools = [...this.chatConfig.tools || []];
+    if (this.enableGrounding) tools.push({ googleSearch: this.groundingConfig });
+    return tools;
+  }
+  /**
+   * Recreates the chat session from the current config, KEEPING its history
+   * (seeded examples and conversation). Use after a config change (system
+   * prompt, grounding, cache) — `init(true)` starts an empty session.
+   * Creates the session when none exists yet.
+   * @returns {Promise<void>}
+   * @protected
+   */
+  async _rebuildChatSession() {
+    if (!this.chatSession) {
+      await this.init();
+      return;
+    }
+    this.chatSession = this._createChatSession(this.chatSession.getHistory());
+  }
+  /**
+   * Consumes one streamed round: yields a `text` event per text part, records
+   * the round's usage (track every chunk, commit at the end), and returns the
+   * round's text and function calls. Reading the stream to the end is also
+   * what makes `@google/genai` record the turn in history.
+   * @param {AsyncIterable<any>} streamResponse
+   * @returns {AsyncGenerator<{ type: 'text', text: string }, { text: string, functionCalls: Array<any> }, undefined>}
+   * @protected
+   */
+  async *_streamRound(streamResponse) {
+    const functionCalls = [];
+    let text = "";
+    const usage = this._streamUsage();
+    for await (const chunk of streamResponse) {
+      usage.track(chunk);
+      if (chunk.functionCalls) functionCalls.push(...chunk.functionCalls);
+      for (const part of this._chunkTextParts(chunk)) {
+        text += part;
+        yield { type: "text", text: part };
+      }
+    }
+    usage.commit();
+    return { text, functionCalls };
   }
   /**
    * Builds the `config` for a per-message `chatSession.sendMessage()` /
@@ -1304,16 +1371,16 @@ var BaseGemini = class {
       const answerValue = example[answerKey] || "";
       const explanationValue = example[explanationKey] || "";
       let userText = "";
-      let modelResponse = {};
+      const modelResponse = {};
       if (contextValue) {
-        let contextText = isJSON(contextValue) ? JSON.stringify(contextValue, null, 2) : contextValue;
+        const contextText = isJSON(contextValue) ? JSON.stringify(contextValue, null, 2) : contextValue;
         userText += `CONTEXT:
 ${contextText}
 
 `;
       }
       if (promptValue) {
-        let promptText = isJSON(promptValue) ? JSON.stringify(promptValue, null, 2) : promptValue;
+        const promptText = isJSON(promptValue) ? JSON.stringify(promptValue, null, 2) : promptValue;
         userText += promptText;
       }
       let modelText;
@@ -1362,7 +1429,8 @@ ${contextText}
       timestamp: Date.now(),
       groundingMetadata: response.candidates?.[0]?.groundingMetadata || null,
       modelStatus,
-      trafficType: response.usageMetadata?.trafficType || null
+      trafficType: response.usageMetadata?.trafficType || null,
+      serviceTier: response.usageMetadata?.serviceTier || null
     };
     if (modelStatus === "DEPRECATED" && !this._deprecationWarned) {
       logger_default.warn(`Model "${this.modelName}" is marked DEPRECATED by Google. Plan migration.`);
@@ -1487,6 +1555,7 @@ ${contextText}
       groundingMetadata: meta.groundingMetadata || null,
       modelStatus: meta.modelStatus || null,
       trafficType: meta.trafficType || null,
+      serviceTier: meta.serviceTier || null,
       estimatedCost: this._estimatedCost(meta.modelVersion, promptTokens, responseTokens, thoughtsTokens, cachedTokens),
       files: this._lastUploadedFiles || []
     };
@@ -1539,6 +1608,7 @@ ${contextText}
       groundingMetadata: response?.candidates?.[0]?.groundingMetadata || null,
       modelStatus: response?.modelStatus || null,
       trafficType: response?.usageMetadata?.trafficType || null,
+      serviceTier: response?.usageMetadata?.serviceTier || null,
       estimatedCost: this._estimatedCost(modelVersion, promptTokens, responseTokens, thoughtsTokens, cachedTokens, modelName)
     };
   }
@@ -1594,9 +1664,11 @@ ${contextText}
    * @param {string} [config.ttl] - Time-to-live (e.g., '3600s')
    * @param {string} [config.displayName] - Human-readable name
    * @param {Array} [config.contents] - Content to cache
-   * @param {string} [config.systemInstruction] - System prompt to cache (defaults to this.systemPrompt)
-   * @param {Array} [config.tools] - Tools to cache
-   * @param {Object} [config.toolConfig] - Tool configuration to cache
+   * @param {string} [config.systemInstruction] - System prompt to cache (defaults to the instance's
+   *   request-time system instruction, `chatConfig.systemInstruction`, e.g. CodeAgent's built prompt;
+   *   falls back to this.systemPrompt)
+   * @param {Array} [config.tools] - Tools to cache (defaults to this instance's tools, including grounding)
+   * @param {Object} [config.toolConfig] - Tool configuration to cache (defaults to this instance's toolConfig)
    * @returns {Promise<Object>} The created cache resource
    */
   async createCache(config = {}) {
@@ -1604,9 +1676,11 @@ ${contextText}
     if (config.ttl) cacheConfig.ttl = config.ttl;
     if (config.displayName) cacheConfig.displayName = config.displayName;
     if (config.contents) cacheConfig.contents = config.contents;
-    if (config.tools) cacheConfig.tools = config.tools;
-    if (config.toolConfig) cacheConfig.toolConfig = config.toolConfig;
-    const sysInstruction = config.systemInstruction !== void 0 ? config.systemInstruction : this.systemPrompt;
+    const tools = config.tools ?? this._requestTools();
+    if (tools.length > 0) cacheConfig.tools = tools;
+    const toolConfig = config.toolConfig ?? this.chatConfig.toolConfig;
+    if (toolConfig) cacheConfig.toolConfig = toolConfig;
+    const sysInstruction = config.systemInstruction !== void 0 ? config.systemInstruction : this.chatConfig.systemInstruction ?? this.systemPrompt;
     if (sysInstruction) cacheConfig.systemInstruction = sysInstruction;
     const client = await this._ensureClient();
     const cached = await this._withRetry(() => client.caches.create({
@@ -1658,7 +1732,8 @@ ${contextText}
   }
   /**
    * Deletes a cached content resource.
-   * Clears this.cachedContent if it matches the deleted cache.
+   * Clears this.cachedContent if it matches the deleted cache, and rebuilds the
+   * live chat session (history kept) without it.
    * @param {string} cacheName - Server-generated resource name
    * @returns {Promise<void>}
    */
@@ -1668,17 +1743,19 @@ ${contextText}
     logger_default.debug(`Cache deleted: ${cacheName}`);
     if (this.cachedContent === cacheName) {
       this.cachedContent = null;
+      if (this.chatSession) await this._rebuildChatSession();
     }
   }
   /**
-   * Sets the cached content for this instance and reinitializes the session.
+   * Sets the cached content for this instance and rebuilds the live session (history and seeded examples kept).
    * @param {string} cacheName - Server-generated cache resource name
    * @returns {Promise<void>}
    */
   async useCache(cacheName) {
     this.cachedContent = cacheName;
+    this._warnCacheHidesTools();
     if (this.chatSession) {
-      await this.init(true);
+      await this._rebuildChatSession();
     }
     logger_default.debug(`Using cache: ${cacheName}`);
   }
@@ -1696,8 +1773,27 @@ ${contextText}
     return msg.includes("429") || msg.includes("RESOURCE_EXHAUSTED");
   }
   /**
-   * Wraps an async function with automatic retry on 429 (RESOURCE_EXHAUSTED) errors.
-   * Uses exponential backoff with jitter. Non-429 errors are rethrown immediately.
+   * Detects a 503 / UNAVAILABLE error ("model is experiencing high demand") or a
+   * 529 ("overloaded"; @google/genai 3.8 lists it as retryable from 2027-01-15).
+   * Both are transient: Google returns them under load, and the same request
+   * succeeds later.
+   * @param {Error} error
+   * @returns {boolean}
+   * @private
+   */
+  _is503Error(error) {
+    const e = error;
+    for (const code of [503, 529]) {
+      if (e.status === code || e.code === code || e.httpStatusCode === code) return true;
+    }
+    return (e.message || "").includes('"UNAVAILABLE"');
+  }
+  /**
+   * Wraps an async function with automatic retry on 429 (RESOURCE_EXHAUSTED),
+   * 503 (UNAVAILABLE) and 529 (overloaded) errors. All are transient; the SDK retries nothing because
+   * ak-gemini passes no `httpOptions.retryOptions`. Uses exponential backoff with
+   * jitter. Every other error is rethrown immediately. A failed chat send records
+   * no history turn, so retrying it is safe.
    * @param {() => Promise<T>} fn - The async function to execute
    * @returns {Promise<T>}
    * @template T
@@ -1709,10 +1805,13 @@ ${contextText}
       try {
         return await fn();
       } catch (error) {
-        if (!this._is429Error(error) || attempt >= maxAttempts) throw error;
+        const is429 = this._is429Error(error);
+        if (!is429 && !this._is503Error(error) || attempt >= maxAttempts) throw error;
         const jitter = Math.random() * 500;
         const delay = this.resourceExhaustedDelay * Math.pow(2, attempt) + jitter;
-        logger_default.warn(`Rate limited (429). Retrying in ${Math.round(delay)}ms (attempt ${attempt + 1}/${maxAttempts})...`);
+        const reason = is429 ? "Rate limited (429)" : `Model unavailable (${/** @type {any} */
+        error.status ?? 503})`;
+        logger_default.warn(`${reason}. Retrying in ${Math.round(delay)}ms (attempt ${attempt + 1}/${maxAttempts})...`);
         await new Promise((r) => setTimeout(r, delay));
       }
     }
@@ -1813,9 +1912,9 @@ ${contextText}
 };
 var base_default = BaseGemini;
 
-// transformer.js
-var import_promises2 = __toESM(require("fs/promises"), 1);
-var import_path = __toESM(require("path"), 1);
+// src/transformer.js
+var import_promises2 = __toESM(require("node:fs/promises"), 1);
+var import_node_path2 = __toESM(require("node:path"), 1);
 var DEFAULT_SYSTEM_INSTRUCTIONS = `
 You are an expert JSON transformation engine. Your task is to accurately convert data payloads from one format to another.
 
@@ -1855,8 +1954,8 @@ var Transformer = class extends base_default {
     this.examplesFile = options.examplesFile || null;
     this.exampleData = options.exampleData || null;
     this.asyncValidator = options.asyncValidator || null;
-    this.maxRetries = options.maxRetries || 3;
-    this.retryDelay = options.retryDelay || 1e3;
+    this.maxRetries = options.maxRetries ?? 3;
+    this.retryDelay = options.retryDelay ?? 1e3;
     logger_default.debug(`Transformer keys \u2014 Source: "${this.promptKey}", Target: "${this.answerKey}", Context: "${this.contextKey}"`);
   }
   // ── Seeding ──────────────────────────────────────────────────────────────
@@ -1874,11 +1973,11 @@ var Transformer = class extends base_default {
       if (this.examplesFile) {
         logger_default.debug(`No examples provided, loading from file: ${this.examplesFile}`);
         try {
-          const filePath = import_path.default.resolve(this.examplesFile);
+          const filePath = import_node_path2.default.resolve(this.examplesFile);
           const raw = await import_promises2.default.readFile(filePath, "utf-8");
           examples = JSON.parse(raw);
         } catch (err) {
-          throw new Error(`Could not load examples from file: ${this.examplesFile}. ${err.message}`);
+          throw new Error(`Could not load examples from file: ${this.examplesFile}. ${err.message}`, { cause: err });
         }
       } else if (this.exampleData) {
         logger_default.debug(`Using example data provided in options.`);
@@ -1907,7 +2006,7 @@ var Transformer = class extends base_default {
    * Includes validation and automatic retry with AI-powered error correction.
    *
    * @param {Object|string} payload - The source payload to transform
-   * @param {import('./types').SendOptions} [opts={}] - Per-message options
+   * @param {import('../types').SendOptions} [opts={}] - Per-message options
    * @param {AsyncValidatorFunction|null} [validatorFn] - Validator for this call (overrides constructor validator)
    * @returns {Promise<Object>} The transformed payload
    */
@@ -1927,7 +2026,7 @@ var Transformer = class extends base_default {
       try {
         this.enableGrounding = opts.enableGrounding;
         this.groundingConfig = opts.groundingConfig ?? this.groundingConfig;
-        await this.init(true);
+        await this._rebuildChatSession();
       } catch (error) {
         this.enableGrounding = originalGrounding;
         this.groundingConfig = originalConfig;
@@ -1936,7 +2035,7 @@ var Transformer = class extends base_default {
       opts._restoreGrounding = async () => {
         this.enableGrounding = originalGrounding;
         this.groundingConfig = originalConfig;
-        await this.init(true);
+        await this._rebuildChatSession();
       };
     }
     const originalPayload = this._preparePayload(payload);
@@ -1996,7 +2095,7 @@ ${EXTRACTION_RETRY_NUDGE}`;
         if (attempt >= maxRetries) {
           logger_default.error(`All ${maxRetries + 1} attempts failed.`);
           if (opts._restoreGrounding) await opts._restoreGrounding();
-          throw new Error(`Transformation failed after ${maxRetries + 1} attempts. Last error: ${error.message}`);
+          throw new Error(`Transformation failed after ${maxRetries + 1} attempts. Last error: ${error.message}`, { cause: error });
         }
         const delay = retryDelay * Math.pow(2, attempt);
         await new Promise((res) => setTimeout(res, delay));
@@ -2043,9 +2142,9 @@ ${EXTRACTION_RETRY_NUDGE}`;
       return this._parseModelResponse(result);
     } catch (error) {
       if (this.onlyJSON && error.message.includes("Could not extract valid JSON")) {
-        throw new Error(`Invalid JSON response from Gemini: ${error.message}`);
+        throw new Error(`Invalid JSON response from Gemini: ${error.message}`, { cause: error });
       }
-      throw new Error(`Transformation failed: ${error.message}`);
+      throw new Error(`Transformation failed: ${error.message}`, { cause: error });
     }
   }
   // ── Response Parsing ─────────────────────────────────────────────────────
@@ -2102,12 +2201,12 @@ Respond with JSON only \u2013 no comments or explanations.
       }));
       this._captureMetadata(result);
     } catch (err) {
-      throw new Error(`Gemini call failed while repairing payload: ${err.message}`);
+      throw new Error(`Gemini call failed while repairing payload: ${err.message}`, { cause: err });
     }
     try {
       return this._parseModelResponse(result);
     } catch (parseErr) {
-      throw new Error(`Gemini returned non-JSON while repairing payload: ${parseErr.message}`);
+      throw new Error(`Gemini returned non-JSON while repairing payload: ${parseErr.message}`, { cause: parseErr });
     }
   }
   // ── Stateless Send ───────────────────────────────────────────────────────
@@ -2144,7 +2243,7 @@ Respond with JSON only \u2013 no comments or explanations.
       }
     }));
     this._accumulateUsage(result);
-    let transformedPayload = this._parseModelResponse(result);
+    const transformedPayload = this._parseModelResponse(result);
     if (validatorFn) {
       await validatorFn(transformedPayload);
     }
@@ -2182,7 +2281,8 @@ Respond with JSON only \u2013 no comments or explanations.
     }
   }
   /**
-   * Updates system prompt and reinitializes the chat session.
+   * Updates system prompt and rebuilds the chat session, keeping seeded
+   * examples and conversation history.
    * @param {string} newPrompt - The new system prompt
    * @returns {Promise<void>}
    */
@@ -2192,8 +2292,8 @@ Respond with JSON only \u2013 no comments or explanations.
     }
     this.systemPrompt = newPrompt.trim();
     this.chatConfig.systemInstruction = this.systemPrompt;
-    logger_default.debug("Updating system prompt and reinitializing chat...");
-    await this.init(true);
+    logger_default.debug("Updating system prompt and rebuilding chat (history kept)...");
+    await this._rebuildChatSession();
   }
   // ── Private Helpers ──────────────────────────────────────────────────────
   /**
@@ -2218,7 +2318,7 @@ Respond with JSON only \u2013 no comments or explanations.
 };
 var transformer_default = Transformer;
 
-// chat.js
+// src/chat.js
 var Chat = class extends base_default {
   /**
    * @param {ChatOptions} [options={}]
@@ -2235,8 +2335,8 @@ var Chat = class extends base_default {
    * Chat is a prose agent — model turns are stored verbatim, not wrapped in
    * Transformer's {data} JSON envelope.
    *
-   * @param {import('./types').TransformationExample[]} [examples]
-   * @param {import('./types').SeedOptions} [opts={}]
+   * @param {import('../types').TransformationExample[]} [examples]
+   * @param {import('../types').SeedOptions} [opts={}]
    * @returns {Promise<Array>} The updated chat history
    */
   async seed(examples, opts = {}) {
@@ -2248,7 +2348,7 @@ var Chat = class extends base_default {
    * @param {string} message - The user's message
    * @param {Object} [opts={}] - Per-message options
    * @param {Record<string, string>} [opts.labels] - Per-message billing labels
-   * @param {import('./types').FileInput|import('./types').FileInput[]} [opts.files] - Files sent after the message (strict)
+   * @param {import('../types').FileInput|import('../types').FileInput[]} [opts.files] - Files sent after the message (strict)
    * @returns {Promise<ChatResponse>} Response with text and usage data
    */
   async send(message, opts = {}) {
@@ -2299,7 +2399,7 @@ var Chat = class extends base_default {
 };
 var chat_default = Chat;
 
-// message.js
+// src/message.js
 var Message = class extends base_default {
   /**
    * @param {MessageOptions} [options={}]
@@ -2338,7 +2438,7 @@ var Message = class extends base_default {
    * @param {Object|string} payload - The message or data to send
    * @param {Object} [opts={}] - Per-message options
    * @param {Record<string, string>} [opts.labels] - Per-message billing labels
-   * @param {import('./types').FileInput|import('./types').FileInput[]} [opts.files] - Files sent after the message (strict)
+   * @param {import('../types').FileInput|import('../types').FileInput[]} [opts.files] - Files sent after the message (strict)
    * @returns {Promise<MessageResponse>} Response with text, optional data, and usage
    */
   async send(payload, opts = {}) {
@@ -2407,7 +2507,7 @@ var Message = class extends base_default {
 };
 var message_default = Message;
 
-// tool-agent.js
+// src/tool-agent.js
 async function runWithConcurrency(tasks, concurrency) {
   if (concurrency === Infinity) return Promise.all(tasks.map((t) => t()));
   if (concurrency === 1) {
@@ -2445,9 +2545,10 @@ var ToolAgent = class extends base_default {
     }
     this.parallelToolCalls = options.parallelToolCalls ?? true;
     this._concurrency = this.parallelToolCalls === true ? Infinity : this.parallelToolCalls === false ? 1 : this.parallelToolCalls;
-    this.maxToolRounds = options.maxToolRounds || 10;
+    this.maxToolRounds = options.maxToolRounds ?? 10;
     this.onToolCall = options.onToolCall || null;
     this.onBeforeExecution = options.onBeforeExecution || null;
+    this.onToolResult = options.onToolResult || null;
     this.writeDir = options.writeDir || null;
     this._stopped = false;
     if (this.tools.length > 0) {
@@ -2464,7 +2565,7 @@ var ToolAgent = class extends base_default {
    * @param {string} message - The user's message
    * @param {Object} [opts={}] - Per-message options
    * @param {Record<string, string>} [opts.labels] - Per-message billing labels
-   * @param {import('./types').FileInput|import('./types').FileInput[]} [opts.files] - Files sent after the message (strict)
+   * @param {import('../types').FileInput|import('../types').FileInput[]} [opts.files] - Files sent after the message (strict)
    * @returns {Promise<AgentResponse>} Response with text, toolCalls, and usage
    */
   async chat(message, opts = {}) {
@@ -2484,31 +2585,7 @@ var ToolAgent = class extends base_default {
       const functionCalls = response.functionCalls;
       if (!functionCalls || functionCalls.length === 0) break;
       const tasks = functionCalls.map((call) => async () => {
-        if (this.onToolCall) {
-          try {
-            this.onToolCall(call.name, call.args);
-          } catch (e) {
-            logger_default.warn(`onToolCall callback error: ${e.message}`);
-          }
-        }
-        if (this.onBeforeExecution) {
-          try {
-            const allowed = await this.onBeforeExecution(call.name, call.args);
-            if (allowed === false) {
-              const result2 = { error: "Execution denied by onBeforeExecution callback" };
-              return { id: call.id, name: call.name, args: call.args, result: result2 };
-            }
-          } catch (e) {
-            logger_default.warn(`onBeforeExecution callback error: ${e.message}`);
-          }
-        }
-        let result;
-        try {
-          result = await this.toolExecutor(call.name, call.args);
-        } catch (err) {
-          logger_default.warn(`Tool ${call.name} failed: ${err.message}`);
-          result = { error: err.message };
-        }
+        const result = await this._runToolCall(call.name, call.args);
         return { id: call.id, name: call.name, args: call.args, result };
       });
       const toolResults = await runWithConcurrency(tasks, this._concurrency);
@@ -2525,10 +2602,14 @@ var ToolAgent = class extends base_default {
       }));
       this._accumulateUsage(response);
     }
+    const hitLimit = !this._stopped && (response.functionCalls?.length ?? 0) > 0;
+    if (hitLimit) logger_default.warn(`ToolAgent: max tool rounds (${this.maxToolRounds}) reached with tool calls pending`);
     return {
-      text: response.text || "",
+      // Not response.text: the SDK getter console.warns when functionCall parts remain.
+      text: this._chunkTextParts(response).join(""),
       toolCalls: allToolCalls,
-      usage: this.getLastUsage()
+      usage: this.getLastUsage(),
+      ...hitLimit && { warning: "Max tool rounds reached" }
     };
   }
   // ── Streaming ────────────────────────────────────────────────────────────
@@ -2560,17 +2641,9 @@ var ToolAgent = class extends base_default {
     }));
     for (let round = 0; round < this.maxToolRounds; round++) {
       if (this._stopped) break;
-      const functionCalls = [];
-      const usage = this._streamUsage();
-      for await (const chunk of streamResponse) {
-        usage.track(chunk);
-        if (chunk.functionCalls) functionCalls.push(...chunk.functionCalls);
-        for (const text of this._chunkTextParts(chunk)) {
-          fullText += text;
-          yield { type: "text", text };
-        }
-      }
-      usage.commit();
+      const { text, functionCalls } = yield* this._streamRound(streamResponse);
+      streamResponse = null;
+      fullText += text;
       if (functionCalls.length === 0) {
         yield {
           type: "done",
@@ -2584,33 +2657,7 @@ var ToolAgent = class extends base_default {
         for (const call of functionCalls) {
           if (this._stopped) break;
           yield { type: "tool_call", toolName: call.name, args: call.args };
-          if (this.onToolCall) {
-            try {
-              this.onToolCall(call.name, call.args);
-            } catch (e) {
-              logger_default.warn(`onToolCall callback error: ${e.message}`);
-            }
-          }
-          let denied = false;
-          if (this.onBeforeExecution) {
-            try {
-              const allowed = await this.onBeforeExecution(call.name, call.args);
-              if (allowed === false) denied = true;
-            } catch (e) {
-              logger_default.warn(`onBeforeExecution callback error: ${e.message}`);
-            }
-          }
-          let result;
-          if (denied) {
-            result = { error: "Execution denied by onBeforeExecution callback" };
-          } else {
-            try {
-              result = await this.toolExecutor(call.name, call.args);
-            } catch (err) {
-              logger_default.warn(`Tool ${call.name} failed: ${err.message}`);
-              result = { error: err.message };
-            }
-          }
+          const result = await this._runToolCall(call.name, call.args);
           allToolCalls.push({ name: call.name, args: call.args, result });
           yield { type: "tool_result", toolName: call.name, result };
           toolResults.push({ id: call.id, name: call.name, result });
@@ -2620,33 +2667,7 @@ var ToolAgent = class extends base_default {
           yield { type: "tool_call", toolName: call.name, args: call.args };
         }
         const tasks = functionCalls.map((call) => async () => {
-          if (this.onToolCall) {
-            try {
-              this.onToolCall(call.name, call.args);
-            } catch (e) {
-              logger_default.warn(`onToolCall callback error: ${e.message}`);
-            }
-          }
-          let denied = false;
-          if (this.onBeforeExecution) {
-            try {
-              const allowed = await this.onBeforeExecution(call.name, call.args);
-              if (allowed === false) denied = true;
-            } catch (e) {
-              logger_default.warn(`onBeforeExecution callback error: ${e.message}`);
-            }
-          }
-          let result;
-          if (denied) {
-            result = { error: "Execution denied by onBeforeExecution callback" };
-          } else {
-            try {
-              result = await this.toolExecutor(call.name, call.args);
-            } catch (err) {
-              logger_default.warn(`Tool ${call.name} failed: ${err.message}`);
-              result = { error: err.message };
-            }
-          }
+          const result = await this._runToolCall(call.name, call.args);
           return { id: call.id, name: call.name, args: call.args, result };
         });
         const results = await runWithConcurrency(tasks, this._concurrency);
@@ -2668,12 +2689,80 @@ var ToolAgent = class extends base_default {
         ...sendConfig && { config: sendConfig }
       }));
     }
+    let pendingCalls = false;
+    if (streamResponse) {
+      const { text, functionCalls } = yield* this._streamRound(streamResponse);
+      fullText += text;
+      pendingCalls = functionCalls.length > 0;
+    }
+    let warning = null;
+    if (this._stopped) warning = "Agent was stopped";
+    else if (pendingCalls) {
+      warning = "Max tool rounds reached";
+      logger_default.warn(`ToolAgent: max tool rounds (${this.maxToolRounds}) reached with tool calls pending`);
+    }
     yield {
       type: "done",
       fullText,
       usage: this.getLastUsage(),
-      warning: this._stopped ? "Agent was stopped" : "Max tool rounds reached"
+      ...warning && { warning }
     };
+  }
+  // ── Tool Call Lifecycle ─────────────────────────────────────────────────
+  /**
+   * Runs one tool call through the lifecycle every path shares:
+   * 1. `onToolCall(name, args)` — notify only; not awaited, errors logged.
+   * 2. `onBeforeExecution(name, args)` — gate; `false` or a throw denies.
+   * 3. `toolExecutor(name, args)` — skipped on denial; a throw becomes `{ error }`.
+   * 4. `onToolResult(name, args, result)` — after the run or the denial; not awaited, errors logged.
+   * @private
+   * @param {string} name
+   * @param {Record<string, any>} args
+   * @returns {Promise<any>} The tool result (or the denied / error result)
+   */
+  async _runToolCall(name, args) {
+    this._notify("onToolCall", this.onToolCall, name, args);
+    let denied = false;
+    if (this.onBeforeExecution) {
+      try {
+        denied = await this.onBeforeExecution(name, args) === false;
+      } catch (e) {
+        logger_default.warn(`onBeforeExecution callback error, denying ${name}: ${e.message}`);
+        denied = true;
+      }
+    }
+    let result;
+    if (denied) {
+      result = { error: "Execution denied by onBeforeExecution callback" };
+    } else {
+      try {
+        result = await this.toolExecutor(name, args);
+      } catch (err) {
+        logger_default.warn(`Tool ${name} failed: ${err.message}`);
+        result = { error: err.message };
+      }
+    }
+    this._notify("onToolResult", this.onToolResult, name, args, result);
+    return result;
+  }
+  /**
+   * Calls a notify-only hook. Neither a sync throw nor an async rejection
+   * reaches the agent loop; both are logged at warn.
+   * @private
+   * @param {string} label - Hook name for the log line
+   * @param {Function|null} fn
+   * @param {...any} args
+   */
+  _notify(label, fn, ...args) {
+    if (!fn) return;
+    try {
+      const ret = fn(...args);
+      if (ret && typeof ret.then === "function") {
+        ret.then(void 0, (e) => logger_default.warn(`${label} callback error: ${e?.message ?? e}`));
+      }
+    } catch (e) {
+      logger_default.warn(`${label} callback error: ${e.message}`);
+    }
   }
   // ── Stop ────────────────────────────────────────────────────────────────
   /**
@@ -2688,10 +2777,10 @@ var ToolAgent = class extends base_default {
 };
 var tool_agent_default = ToolAgent;
 
-// code-agent.js
+// src/code-agent.js
 var import_node_child_process = require("node:child_process");
 var import_promises3 = require("node:fs/promises");
-var import_node_path2 = require("node:path");
+var import_node_path3 = require("node:path");
 var import_node_crypto = require("node:crypto");
 var MAX_OUTPUT_CHARS = 5e4;
 var MAX_FILE_TREE_LINES = 500;
@@ -2757,12 +2846,14 @@ var CodeAgent = class extends base_default {
     this.workingDirectory = options.workingDirectory || process.cwd();
     this.language = options.language || "javascript";
     this.pythonPath = options.pythonPath || null;
-    this.maxRounds = options.maxRounds || 10;
-    this.timeout = options.timeout || 3e4;
+    this.maxRounds = options.maxRounds ?? 10;
+    this.timeout = options.timeout ?? 3e4;
+    this.onToolCall = options.onToolCall || null;
     this.onBeforeExecution = options.onBeforeExecution || null;
+    this.onToolResult = options.onToolResult || null;
     this.onCodeExecution = options.onCodeExecution || null;
     this.importantFiles = options.importantFiles || [];
-    this.writeDir = options.writeDir || (0, import_node_path2.join)(this.workingDirectory, "tmp");
+    this.writeDir = options.writeDir || (0, import_node_path3.join)(this.workingDirectory, "tmp");
     this.keepArtifacts = options.keepArtifacts ?? false;
     this.comments = options.comments ?? false;
     this.maxRetries = options.maxRetries ?? 3;
@@ -2914,7 +3005,7 @@ var CodeAgent = class extends base_default {
     for (const filePath of this.skills) {
       try {
         const content = await (0, import_promises3.readFile)(filePath, "utf-8");
-        let name = (0, import_node_path2.basename)(filePath).replace(/\.md$/i, "");
+        let name = (0, import_node_path3.basename)(filePath).replace(/\.md$/i, "");
         const fmMatch = content.match(/^---\s*\n[\s\S]*?^name:\s*(.+)$/m);
         if (fmMatch) name = fmMatch[1].trim();
         this._skillRegistry.set(name, { name, content, path: filePath });
@@ -2964,15 +3055,16 @@ var CodeAgent = class extends base_default {
    */
   async _setupVenv() {
     await (0, import_promises3.mkdir)(this.writeDir, { recursive: true });
-    this._venvPath = (0, import_node_path2.join)(this.writeDir, ".venv");
+    this._venvPath = (0, import_node_path3.join)(this.writeDir, ".venv");
     const isWin = process.platform === "win32";
-    const venvBin = isWin ? (0, import_node_path2.join)(this._venvPath, "Scripts") : (0, import_node_path2.join)(this._venvPath, "bin");
-    const venvPython = (0, import_node_path2.join)(venvBin, isWin ? "python.exe" : "python");
+    const venvBin = isWin ? (0, import_node_path3.join)(this._venvPath, "Scripts") : (0, import_node_path3.join)(this._venvPath, "bin");
+    const venvPython = (0, import_node_path3.join)(venvBin, isWin ? "python.exe" : "python");
     try {
       await (0, import_promises3.readFile)(venvPython);
     } catch {
       logger_default.debug(`Creating Python venv at ${this._venvPath}`);
-      await new Promise((resolve3, reject) => {
+      await /** @type {Promise<void>} */
+      new Promise((resolve3, reject) => {
         (0, import_node_child_process.execFile)(this._pythonBinary, ["-m", "venv", this._venvPath], {
           timeout: 3e4
         }, (err) => {
@@ -2993,7 +3085,7 @@ var CodeAgent = class extends base_default {
    * @private
    */
   async _gatherCodebaseContext() {
-    let fileTree = "";
+    let fileTree;
     try {
       fileTree = await this._getFileTreeGit();
     } catch {
@@ -3009,25 +3101,25 @@ var CodeAgent = class extends base_default {
     let packages = [];
     if (this.language === "python") {
       try {
-        const reqPath = (0, import_node_path2.join)(this.workingDirectory, "requirements.txt");
+        const reqPath = (0, import_node_path3.join)(this.workingDirectory, "requirements.txt");
         const content = await (0, import_promises3.readFile)(reqPath, "utf-8");
-        packages = content.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#") && !l.startsWith("-")).map((l) => l.split(/[>=<!\[;\s]/)[0]);
+        packages = content.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#") && !l.startsWith("-")).map((l) => l.split(/[>=<![;\s]/)[0]);
       } catch {
       }
       if (packages.length === 0) {
         try {
-          const ppPath = (0, import_node_path2.join)(this.workingDirectory, "pyproject.toml");
+          const ppPath = (0, import_node_path3.join)(this.workingDirectory, "pyproject.toml");
           const content = await (0, import_promises3.readFile)(ppPath, "utf-8");
           const depMatch = content.match(/dependencies\s*=\s*\[([\s\S]*?)\]/);
           if (depMatch) {
-            packages = (depMatch[1].match(/"([^"]+)"/g) || []).map((s) => s.replace(/"/g, "").split(/[>=<!\[;\s]/)[0]);
+            packages = (depMatch[1].match(/"([^"]+)"/g) || []).map((s) => s.replace(/"/g, "").split(/[>=<![;\s]/)[0]);
           }
         } catch {
         }
       }
     } else {
       try {
-        const pkgPath = (0, import_node_path2.join)(this.workingDirectory, "package.json");
+        const pkgPath = (0, import_node_path3.join)(this.workingDirectory, "package.json");
         const pkg = JSON.parse(await (0, import_promises3.readFile)(pkgPath, "utf-8"));
         packages = [
           ...Object.keys(pkg.dependencies || {}),
@@ -3046,7 +3138,7 @@ var CodeAgent = class extends base_default {
           continue;
         }
         try {
-          const fullPath = (0, import_node_path2.isAbsolute)(resolved) ? resolved : (0, import_node_path2.join)(this.workingDirectory, resolved);
+          const fullPath = (0, import_node_path3.isAbsolute)(resolved) ? resolved : (0, import_node_path3.join)(this.workingDirectory, resolved);
           const content = await (0, import_promises3.readFile)(fullPath, "utf-8");
           importantFileContents.push({ path: resolved, content });
         } catch (e) {
@@ -3061,11 +3153,11 @@ var CodeAgent = class extends base_default {
    * @private
    */
   _resolveImportantFile(filename, fileTreeLines) {
-    if ((0, import_node_path2.isAbsolute)(filename)) return filename;
+    if ((0, import_node_path3.isAbsolute)(filename)) return filename;
     const exact = fileTreeLines.find((line) => line === filename);
     if (exact) return exact;
     const partial = fileTreeLines.find(
-      (line) => line.endsWith("/" + filename) || line.endsWith(import_node_path2.sep + filename)
+      (line) => line.endsWith("/" + filename) || line.endsWith(import_node_path3.sep + filename)
     );
     return partial || null;
   }
@@ -3095,12 +3187,12 @@ var CodeAgent = class extends base_default {
       for (const item of items) {
         if (IGNORE_DIRS.has(item.name)) continue;
         if (item.name.startsWith(".") && depth === 0 && item.isDirectory()) continue;
-        const relativePath = (0, import_node_path2.join)(dir, item.name).replace(this.workingDirectory + "/", "");
+        const relativePath = (0, import_node_path3.join)(dir, item.name).replace(this.workingDirectory + "/", "");
         if (item.isFile()) {
           entries.push(relativePath);
         } else if (item.isDirectory()) {
           entries.push(relativePath + "/");
-          const subEntries = await this._getFileTreeReaddir((0, import_node_path2.join)(dir, item.name), depth + 1, maxDepth);
+          const subEntries = await this._getFileTreeReaddir((0, import_node_path3.join)(dir, item.name), depth + 1, maxDepth);
           if (subEntries) entries.push(subEntries);
         }
       }
@@ -3202,26 +3294,37 @@ ${this.envOverview}`;
     return purpose.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
   }
   /**
+   * The onBeforeExecution gate. Returning false or throwing denies: an
+   * approval check that fails must not execute.
+   * @private
+   * @param {string} content - Code, command, or JSON.stringify(args) for custom tools
+   * @param {string} toolName
+   * @param {Record<string, any>} [args] - The model's tool arguments
+   * @returns {Promise<boolean>} true when allowed
+   */
+  async _gate(content, toolName, args) {
+    if (!this.onBeforeExecution) return true;
+    try {
+      return await this.onBeforeExecution(content, toolName, args) !== false;
+    } catch (e) {
+      logger_default.warn(`onBeforeExecution callback error, denying ${toolName}: ${e.message}`);
+      return false;
+    }
+  }
+  /**
    * @private
    */
-  async _executeCode(code, purpose, toolName) {
+  async _executeCode(code, purpose, toolName, args) {
     if (this._stopped) {
       return { stdout: "", stderr: "Agent was stopped", exitCode: -1 };
     }
-    if (this.onBeforeExecution) {
-      try {
-        const allowed = await this.onBeforeExecution(code, toolName || "execute_code");
-        if (allowed === false) {
-          return { stdout: "", stderr: "Execution denied by onBeforeExecution callback", exitCode: -1, denied: true };
-        }
-      } catch (e) {
-        logger_default.warn(`onBeforeExecution callback error: ${e.message}`);
-      }
+    if (!await this._gate(code, toolName || "execute_code", args)) {
+      return { stdout: "", stderr: "Execution denied by onBeforeExecution callback", exitCode: -1, denied: true };
     }
     await (0, import_promises3.mkdir)(this.writeDir, { recursive: true });
     const slug = this._slugify(purpose);
     const ext = this.language === "python" ? ".py" : ".mjs";
-    const tempFile = (0, import_node_path2.join)(this.writeDir, `agent-${slug}-${Date.now()}${ext}`);
+    const tempFile = (0, import_node_path3.join)(this.writeDir, `agent-${slug}-${Date.now()}${ext}`);
     try {
       await (0, import_promises3.writeFile)(tempFile, code, "utf-8");
       const binary = this.language === "python" ? this._pythonBinary : "node";
@@ -3287,19 +3390,12 @@ ${this.envOverview}`;
    * Execute a bash command in the working directory.
    * @private
    */
-  async _executeBash(command, purpose) {
+  async _executeBash(command, purpose, args) {
     if (this._stopped) {
       return { stdout: "", stderr: "Agent was stopped", exitCode: -1 };
     }
-    if (this.onBeforeExecution) {
-      try {
-        const allowed = await this.onBeforeExecution(command, "run_bash");
-        if (allowed === false) {
-          return { stdout: "", stderr: "Execution denied by onBeforeExecution callback", exitCode: -1, denied: true };
-        }
-      } catch (e) {
-        logger_default.warn(`onBeforeExecution callback error: ${e.message}`);
-      }
+    if (!await this._gate(command, "run_bash", args)) {
+      return { stdout: "", stderr: "Execution denied by onBeforeExecution callback", exitCode: -1, denied: true };
     }
     const execEnv = this.language === "python" && this._venvEnv ? this._venvEnv : process.env;
     const result = await new Promise((resolve3) => {
@@ -3372,7 +3468,7 @@ ${this.envOverview}`;
     switch (name) {
       case "execute_code":
       case "write_and_run_code": {
-        const result = await this._executeCode(input.code || "", input.purpose, name);
+        const result = await this._executeCode(input.code || "", input.purpose, name, input);
         return {
           output: this._formatOutput(result),
           type: "code_execution",
@@ -3402,7 +3498,7 @@ ${this.envOverview}`;
       case "fix_code": {
         let execResult = null;
         if (input.execute) {
-          execResult = await this._executeCode(input.fixed_code || "", "fix", "fix_code");
+          execResult = await this._executeCode(input.fixed_code || "", "fix", "fix_code", input);
         }
         return {
           output: input.execute ? this._formatOutput(execResult) : "Fix recorded.",
@@ -3421,7 +3517,7 @@ ${this.envOverview}`;
         };
       }
       case "run_bash": {
-        const result = await this._executeBash(input.command || "", input.purpose);
+        const result = await this._executeBash(input.command || "", input.purpose, input);
         return {
           output: this._formatOutput(result),
           type: "bash",
@@ -3455,6 +3551,14 @@ ${this.envOverview}`;
       }
       default: {
         if (this.toolExecutor) {
+          if (!await this._gate(JSON.stringify(input), name, input)) {
+            const error = "Execution denied by onBeforeExecution callback";
+            return {
+              output: error,
+              type: "tool",
+              data: { tool: name, args: input, error, denied: true }
+            };
+          }
           try {
             const result = await this.toolExecutor(name, input);
             const resultStr = typeof result === "string" ? result : JSON.stringify(result);
@@ -3479,6 +3583,41 @@ ${this.envOverview}`;
       }
     }
   }
+  /**
+   * Runs one tool call (built-in or custom) through the lifecycle every path
+   * shares: `onToolCall` (notify) -> `onBeforeExecution` (gate, inside the
+   * executing handlers; not called for write_code / use_skill) -> run ->
+   * `onToolResult` (after the run or the denial, with the ToolCallResult).
+   * @private
+   * @param {string} name
+   * @param {Record<string, any>} input
+   * @returns {Promise<{output: string, type: string, data: Object}>}
+   */
+  async _runToolCall(name, input) {
+    this._notify("onToolCall", this.onToolCall, name, input);
+    const handled = await this._handleToolCall(name, input);
+    this._notify("onToolResult", this.onToolResult, name, input, handled.data);
+    return handled;
+  }
+  /**
+   * Calls a notify-only hook. Neither a sync throw nor an async rejection
+   * reaches the agent loop; both are logged at warn.
+   * @private
+   * @param {string} label - Hook name for the log line
+   * @param {Function|null} fn
+   * @param {...any} args
+   */
+  _notify(label, fn, ...args) {
+    if (!fn) return;
+    try {
+      const ret = fn(...args);
+      if (ret && typeof ret.then === "function") {
+        ret.then(void 0, (e) => logger_default.warn(`${label} callback error: ${e?.message ?? e}`));
+      }
+    } catch (e) {
+      logger_default.warn(`${label} callback error: ${e.message}`);
+    }
+  }
   // ── Non-Streaming Chat ───────────────────────────────────────────────────
   /**
    * Send a message and get a complete response (non-streaming).
@@ -3487,7 +3626,7 @@ ${this.envOverview}`;
    * @param {string} message - The user's message
    * @param {Object} [opts={}] - Per-message options
    * @param {Record<string, string>} [opts.labels] - Per-message billing labels
-   * @param {import('./types').FileInput|import('./types').FileInput[]} [opts.files] - Files sent after the message (strict)
+   * @param {import('../types').FileInput|import('../types').FileInput[]} [opts.files] - Files sent after the message (strict)
    * @returns {Promise<CodeAgentResponse>}
    */
   async chat(message, opts = {}) {
@@ -3510,7 +3649,7 @@ ${this.envOverview}`;
       const results = [];
       for (const call of functionCalls) {
         if (this._stopped) break;
-        const { output, type, data } = await this._handleToolCall(call.name, call.args || {});
+        const { output, data } = await this._runToolCall(call.name, call.args || {});
         toolCalls.push(data);
         const isExecutingTool = EXECUTING_TOOLS.has(call.name) || call.name === "fix_code" && call.args?.execute;
         if (isExecutingTool) {
@@ -3553,11 +3692,15 @@ ${this.envOverview}`;
       stderr: tc.stderr || "",
       exitCode: tc.exitCode ?? 0
     }));
+    const hitLimit = !this._stopped && consecutiveFailures < this.maxRetries && (response.functionCalls?.length ?? 0) > 0;
+    if (hitLimit) logger_default.warn(`CodeAgent: max rounds (${this.maxRounds}) reached with tool calls pending`);
     return {
-      text: response.text || "",
+      // Not response.text: the SDK getter console.warns when functionCall parts remain.
+      text: this._chunkTextParts(response).join(""),
       codeExecutions,
       toolCalls,
-      usage: this.getLastUsage()
+      usage: this.getLastUsage(),
+      ...hitLimit && { warning: "Max tool rounds reached" }
     };
   }
   // ── Streaming ────────────────────────────────────────────────────────────
@@ -3593,17 +3736,9 @@ ${this.envOverview}`;
     }));
     for (let round = 0; round < this.maxRounds; round++) {
       if (this._stopped) break;
-      const functionCalls = [];
-      const usage = this._streamUsage();
-      for await (const chunk of streamResponse) {
-        usage.track(chunk);
-        if (chunk.functionCalls) functionCalls.push(...chunk.functionCalls);
-        for (const text of this._chunkTextParts(chunk)) {
-          fullText += text;
-          yield { type: "text", text };
-        }
-      }
-      usage.commit();
+      const { text, functionCalls } = yield* this._streamRound(streamResponse);
+      streamResponse = null;
+      fullText += text;
       if (functionCalls.length === 0) {
         const codeExecutions2 = toolCalls.filter((tc) => tc.tool === "execute_code" || tc.tool === "write_and_run_code" || tc.tool === "fix_code" && tc.executed).map((tc) => ({
           code: tc.code || tc.fixedCode,
@@ -3629,7 +3764,7 @@ ${this.envOverview}`;
         } else if (toolName === "execute_code" || toolName === "write_and_run_code") {
           yield { type: "code", code: toolInput.code };
         }
-        const { output, type, data } = await this._handleToolCall(toolName, toolInput);
+        const { output, type, data } = await this._runToolCall(toolName, toolInput);
         toolCalls.push(data);
         if (data.stdout !== void 0 || data.stderr !== void 0) {
           yield {
@@ -3637,14 +3772,15 @@ ${this.envOverview}`;
             code: data.code || data.command || data.fixedCode,
             stdout: data.stdout || "",
             stderr: data.stderr || "",
-            exitCode: data.exitCode ?? 0
+            exitCode: data.exitCode ?? 0,
+            ...data.denied && { denied: true }
           };
         }
         if (toolName === "use_skill") {
           yield { type: "skill", skillName: data.skillName, content: data.content, found: data.found };
         }
         if (type === "tool") {
-          yield { type: "tool", toolName, args: data.args, result: data.result, error: data.error };
+          yield { type: "tool", toolName, args: data.args, result: data.result, error: data.error, ...data.denied && { denied: true } };
         }
         const isExecutingTool = EXECUTING_TOOLS.has(toolName) || toolName === "fix_code" && toolInput.execute;
         if (isExecutingTool) {
@@ -3679,9 +3815,19 @@ ${this.envOverview}`;
       }));
       if (consecutiveFailures >= this.maxRetries) break;
     }
-    let warning = "Max tool rounds reached";
+    let pendingCalls = false;
+    if (streamResponse) {
+      const { text, functionCalls } = yield* this._streamRound(streamResponse);
+      fullText += text;
+      pendingCalls = functionCalls.length > 0;
+    }
+    let warning = null;
     if (this._stopped) warning = "Agent was stopped";
     else if (consecutiveFailures >= this.maxRetries) warning = "Retry limit reached";
+    else if (pendingCalls) {
+      warning = "Max tool rounds reached";
+      logger_default.warn(`CodeAgent: max rounds (${this.maxRounds}) reached with tool calls pending`);
+    }
     const codeExecutions = toolCalls.filter((tc) => tc.tool === "execute_code" || tc.tool === "write_and_run_code" || tc.tool === "fix_code" && tc.executed).map((tc) => ({
       code: tc.code || tc.fixedCode,
       purpose: this._slugify(tc.purpose),
@@ -3689,7 +3835,7 @@ ${this.envOverview}`;
       stderr: tc.stderr || "",
       exitCode: tc.exitCode ?? 0
     }));
-    yield { type: "done", fullText, codeExecutions, toolCalls, usage: this.getLastUsage(), warning };
+    yield { type: "done", fullText, codeExecutions, toolCalls, usage: this.getLastUsage(), ...warning && { warning } };
   }
   // ── Dump ─────────────────────────────────────────────────────────────────
   /**
@@ -3723,8 +3869,8 @@ ${this.envOverview}`;
 };
 var code_agent_default = CodeAgent;
 
-// rag-agent.js
-var import_node_path3 = require("node:path");
+// src/rag-agent.js
+var import_node_path4 = require("node:path");
 var import_promises4 = require("node:fs/promises");
 var _warnedRemoteFiles = /* @__PURE__ */ new Set();
 var DEFAULT_SYSTEM_PROMPT = "You are a helpful AI assistant. Answer questions based on the provided documents and data. When referencing information, mention which document or data source it comes from.";
@@ -3756,16 +3902,16 @@ var RagAgent = class extends base_default {
     if (this._initialized && !force) return;
     this._uploadedRemoteFiles = [];
     for (const filePath of this.remoteFiles) {
-      const resolvedPath = (0, import_node_path3.resolve)(filePath);
+      const resolvedPath = (0, import_node_path4.resolve)(filePath);
       logger_default.debug(`Uploading remote file: ${resolvedPath}`);
-      const ext = (0, import_node_path3.extname)(resolvedPath).toLowerCase();
+      const ext = (0, import_node_path4.extname)(resolvedPath).toLowerCase();
       const mimeType = LEGACY_MIME_TYPES[ext] || MIME_TYPES[ext] || "application/octet-stream";
       if (!MIME_TYPES[ext] && !_warnedRemoteFiles.has(resolvedPath)) {
         _warnedRemoteFiles.add(resolvedPath);
-        logger_default.warn(`RagAgent.remoteFiles: "${(0, import_node_path3.basename)(resolvedPath)}" (${ext || "no extension"}) is not a format Gemini reads natively; uploading anyway. The strict "files" option would reject it.`);
+        logger_default.warn(`RagAgent.remoteFiles: "${(0, import_node_path4.basename)(resolvedPath)}" (${ext || "no extension"}) is not a format Gemini reads natively; uploading anyway. The strict "files" option would reject it.`);
       }
       const uploaded = await this._withRetry(async () => uploadFile(await this._ensureClient(), resolvedPath, {
-        displayName: (0, import_node_path3.basename)(resolvedPath),
+        displayName: (0, import_node_path4.basename)(resolvedPath),
         mimeType
       }));
       await this._waitForFileActive(uploaded);
@@ -3777,15 +3923,15 @@ var RagAgent = class extends base_default {
     }
     this._localFileContents = [];
     for (const filePath of this.localFiles) {
-      const resolvedPath = (0, import_node_path3.resolve)(filePath);
+      const resolvedPath = (0, import_node_path4.resolve)(filePath);
       logger_default.debug(`Reading local file: ${resolvedPath}`);
       const content = await (0, import_promises4.readFile)(resolvedPath, "utf-8");
       this._localFileContents.push({
-        name: (0, import_node_path3.basename)(resolvedPath),
+        name: (0, import_node_path4.basename)(resolvedPath),
         content,
         path: resolvedPath
       });
-      logger_default.debug(`Local file read: ${(0, import_node_path3.basename)(resolvedPath)} (${content.length} chars)`);
+      logger_default.debug(`Local file read: ${(0, import_node_path4.basename)(resolvedPath)} (${content.length} chars)`);
     }
     this.chatConfig.systemInstruction = /** @type {string} */
     this.systemPrompt;
@@ -3821,7 +3967,7 @@ ${serialized}` });
    * @param {string} message - The user's question
    * @param {Object} [opts={}] - Per-message options
    * @param {Record<string, string>} [opts.labels] - Per-message billing labels
-   * @param {import('./types').FileInput|import('./types').FileInput[]} [opts.files] - Files sent after the message (strict)
+   * @param {import('../types').FileInput|import('../types').FileInput[]} [opts.files] - Files sent after the message (strict)
    * @returns {Promise<RagResponse>}
    */
   async chat(message, opts = {}) {
@@ -3938,10 +4084,10 @@ ${serialized}` });
 };
 var rag_agent_default = RagAgent;
 
-// embedding.js
+// src/embedding.js
 var Embedding = class extends base_default {
   /**
-   * @param {import('./types.d.ts').EmbeddingOptions} [options={}]
+   * @param {import('../types.d.ts').EmbeddingOptions} [options={}]
    */
   constructor(options = {}) {
     if (options.modelName === void 0) {
@@ -3955,6 +4101,9 @@ var Embedding = class extends base_default {
     this.title = options.title || null;
     this.outputDimensionality = options.outputDimensionality || null;
     this.autoTruncate = options.autoTruncate ?? true;
+    if (!this.vertexai && options.autoTruncate !== void 0) {
+      logger_default.warn("Embedding: autoTruncate is supported on Vertex AI only; ignored on the Gemini API.");
+    }
     logger_default.debug(`Embedding created with model: ${this.modelName}`);
   }
   /**
@@ -3984,6 +4133,7 @@ var Embedding = class extends base_default {
     if (taskType) config.taskType = taskType;
     if (title) config.title = title;
     if (dims) config.outputDimensionality = dims;
+    if (this.vertexai) config.autoTruncate = this.autoTruncate;
     return config;
   }
   /**
@@ -3994,7 +4144,7 @@ var Embedding = class extends base_default {
   	 * @param {string} [config.title] - Override title
   	 * @param {number} [config.outputDimensionality] - Override dimensions
   
-  	 * @returns {Promise<import('./types.d.ts').EmbeddingResult>} The embedding result
+  	 * @returns {Promise<import('../types.d.ts').EmbeddingResult>} The embedding result
   	 */
   async embed(text, config = {}) {
     if (!this._initialized) await this.init();
@@ -4013,7 +4163,7 @@ var Embedding = class extends base_default {
   	 * @param {string} [config.title] - Override title
   	 * @param {number} [config.outputDimensionality] - Override dimensions
   
-  	 * @returns {Promise<import('./types.d.ts').EmbeddingResult[]>} Array of embedding results
+  	 * @returns {Promise<import('../types.d.ts').EmbeddingResult[]>} Array of embedding results
   	 */
   async embedBatch(texts, config = {}) {
     if (!this._initialized) await this.init();
@@ -4070,7 +4220,7 @@ var Embedding = class extends base_default {
   }
 };
 
-// image-generator.js
+// src/image-generator.js
 var import_node_fs = require("node:fs");
 var DEFAULT_IMAGE_MODEL = "gemini-nano-banana-2.1";
 function buildImageConfig(defaults, overrides = {}, { outputMimeType } = {}) {
@@ -4080,9 +4230,13 @@ function buildImageConfig(defaults, overrides = {}, { outputMimeType } = {}) {
   const aspectRatio = overrides.aspectRatio || defaults.aspectRatio;
   const imageSize = overrides.imageSize || defaults.imageSize;
   const personGeneration = overrides.personGeneration || defaults.personGeneration;
+  const background = overrides.background || defaults.background;
+  const task = overrides.task || defaults.task;
   if (aspectRatio) imageConfig.aspectRatio = aspectRatio;
   if (imageSize) imageConfig.imageSize = imageSize;
   if (personGeneration) imageConfig.personGeneration = personGeneration;
+  if (background) imageConfig.background = background;
+  if (task) imageConfig.task = task;
   if (outputMimeType) imageConfig.outputMimeType = outputMimeType;
   if (Object.keys(imageConfig).length > 0) config.imageConfig = imageConfig;
   return config;
@@ -4102,7 +4256,7 @@ function parseImageResponse(result) {
 }
 var ImageGenerator = class extends base_default {
   /**
-   * @param {import('./types.d.ts').ImageGeneratorOptions} [options={}]
+   * @param {import('../types.d.ts').ImageGeneratorOptions} [options={}]
    */
   constructor(options = {}) {
     if (options.modelName === void 0) {
@@ -4115,6 +4269,8 @@ var ImageGenerator = class extends base_default {
     this.aspectRatio = options.aspectRatio || null;
     this.imageSize = options.imageSize || null;
     this.personGeneration = options.personGeneration || null;
+    this.background = options.background || null;
+    this.task = options.task || null;
     this.includeText = options.includeText ?? false;
     logger_default.debug(`ImageGenerator created with model: ${this.modelName}`);
   }
@@ -4141,12 +4297,15 @@ var ImageGenerator = class extends base_default {
    * Optionally accepts `inputImages` for image editing / multi-image composition.
    *
    * @param {string} prompt
-   * @param {import('./types.d.ts').ImageGenerateOptions} [opts={}]
-   * @returns {Promise<import('./types.d.ts').ImageGenerationResult>}
+   * @param {import('../types.d.ts').ImageGenerateOptions} [opts={}]
+   * @returns {Promise<import('../types.d.ts').ImageGenerationResult>}
    */
   async generate(prompt, opts = {}) {
+    if (prompt === "" && !(Array.isArray(opts.inputImages) && opts.inputImages.length > 0)) {
+      throw new Error("ImageGenerator.generate(): a prompt or inputImages is required (got an empty prompt and no inputImages).");
+    }
     if (!this._initialized) await this.init();
-    const parts = [{ text: prompt }];
+    const parts = prompt === "" ? [] : [{ text: prompt }];
     let uploaded = [];
     if (Array.isArray(opts.inputImages)) {
       const isLegacy = (img) => img && typeof img === "object" && typeof img.data === "string" && img.mimeType;
@@ -4193,7 +4352,7 @@ var ImageGenerator = class extends base_default {
   /**
    * Convenience: write one or all images to disk.
    * If multiple images, suffixes with `_N` before extension.
-   * @param {import('./types.d.ts').ImageGenerationResult} result
+   * @param {import('../types.d.ts').ImageGenerationResult} result
    * @param {string} filePath
    * @returns {string[]} Written file paths
    */
@@ -4236,9 +4395,9 @@ var ImageGenerator = class extends base_default {
   }
 };
 
-// file-agent.js
+// src/file-agent.js
 var import_promises5 = require("node:fs/promises");
-var import_node_path4 = require("node:path");
+var import_node_path5 = require("node:path");
 var DEFAULT_IMAGE_MODEL2 = "gemini-nano-banana-2.1";
 var DEFAULT_SPEECH_MODEL = "gemini-3.8-flash-tts";
 var DEFAULT_VOICE = "Kore";
@@ -4265,7 +4424,7 @@ function stripFence(text) {
 }
 var FileAgent = class extends base_default {
   /**
-   * @param {import('./types').FileAgentOptions} [options={}]
+   * @param {import('../types').FileAgentOptions} [options={}]
    */
   constructor(options = {}) {
     super(options);
@@ -4276,6 +4435,7 @@ var FileAgent = class extends base_default {
     this.aspectRatio = options.aspectRatio || null;
     this.imageSize = options.imageSize || null;
     this.personGeneration = options.personGeneration || null;
+    this.background = options.background || null;
     logger_default.debug(`FileAgent created (text=${this.modelName}, image=${this.imageModel}, speech=${this.speechModel})`);
   }
   /**
@@ -4290,8 +4450,8 @@ var FileAgent = class extends base_default {
   /**
    * Produce a file from a prompt.
    * @param {string|Array<{ speaker: string, text: string, style?: string }>} prompt
-   * @param {import('./types').FileWriteOptions} opts
-   * @returns {Promise<import('./types').FileWriteResult>}
+   * @param {import('../types').FileWriteOptions} opts
+   * @returns {Promise<import('../types').FileWriteResult>}
    */
   async write(prompt, opts = {}) {
     const { format, kind } = this._resolveFormat(opts);
@@ -4300,6 +4460,7 @@ var FileAgent = class extends base_default {
       const files = opts.files == null ? [] : [].concat(opts.files);
       if (files.length) throw new Error("FileAgent.write(): files cannot be combined with a SpeechTurn[] prompt. Speech models read only the script.");
     }
+    if (kind === "image") this._checkBackground(format, opts.background || this.background);
     if (!this._initialized) await this.init();
     let out;
     if (kind === "text") out = await this._writeText(
@@ -4318,17 +4479,17 @@ var FileAgent = class extends base_default {
     const mimeType = WRITE_MIME_TYPES[format];
     this._lastFileUsage = out.usage;
     if (opts.path) {
-      await (0, import_promises5.mkdir)((0, import_node_path4.dirname)(opts.path), { recursive: true });
+      await (0, import_promises5.mkdir)((0, import_node_path5.dirname)(opts.path), { recursive: true });
       await (0, import_promises5.writeFile)(opts.path, out.data);
     }
     return { data: out.data, mimeType, format, path: opts.path || null, text: out.text, usage: out.usage };
   }
   /**
    * Read files with a prompt (one stateless call).
-   * @param {import('./types').FileInput|import('./types').FileInput[]} files
+   * @param {import('../types').FileInput|import('../types').FileInput[]} files
    * @param {string} prompt
-   * @param {import('./types').FileReadOptions} [opts={}]
-   * @returns {Promise<{ text: string, data?: any, usage: import('./types').UsageData }>}
+   * @param {import('../types').FileReadOptions} [opts={}]
+   * @returns {Promise<{ text: string, data?: any, usage: import('../types').UsageData }>}
    */
   async read(files, prompt, opts = {}) {
     if (!this._initialized) await this.init();
@@ -4390,7 +4551,7 @@ Write the complete contents of a .${format} file. Reply with the file contents o
     const wanted = WRITE_MIME_TYPES[format];
     const { message, uploaded } = await this._buildUserParts(prompt, opts.files);
     const config = {
-      ...buildImageConfig(this, opts, { outputMimeType: this.vertexai ? wanted : void 0 }),
+      ...buildImageConfig(this, { ...opts, task: void 0 }, { outputMimeType: this.vertexai ? wanted : void 0 }),
       ...this._labelsConfig(opts.labels)
     };
     const result = await this._generate(this.imageModel, message, config);
@@ -4451,6 +4612,19 @@ Write the complete contents of a .${format} file. Reply with the file contents o
   }
   // ── Helpers ──────────────────────────────────────────────────────────────
   /**
+   * `background: 'TRANSPARENT'` needs PNG output. A JPEG target cannot succeed:
+   * the Gemini API returns PNG (a MIME mismatch after billing) and Vertex 400s.
+   * Runs before any API call.
+   * @param {string} format
+   * @param {string|null|undefined} background
+   * @private
+   */
+  _checkBackground(format, background) {
+    if (String(background || "").toUpperCase() !== "TRANSPARENT" || format === "png") return;
+    const pngOk = writeFormatsFor(this.vertexai).includes("png");
+    throw new Error(pngOk ? `FileAgent.write(): background 'TRANSPARENT' needs PNG output. Write .png, not .${format}.` : `FileAgent.write(): background 'TRANSPARENT' needs PNG output, and FileAgent on the Gemini API writes images as ${WRITE_FORMATS.image.gemini.map((f) => "." + f).join("/")} only, so no format works. Use Vertex with .png, or ImageGenerator (returns image/png).`);
+  }
+  /**
    * Decide the output format from `format` and/or `path`. Runs before any API
    * call or disk write.
    * @param {{ format?: string, path?: string }} opts
@@ -4460,7 +4634,7 @@ Write the complete contents of a .${format} file. Reply with the file contents o
   _resolveFormat(opts) {
     const norm = (f) => String(f).toLowerCase().replace(/^\./, "");
     const fromFormat = opts.format != null ? norm(opts.format) : void 0;
-    const fromPath = opts.path != null ? norm((0, import_node_path4.extname)(opts.path)) : void 0;
+    const fromPath = opts.path != null ? norm((0, import_node_path5.extname)(opts.path)) : void 0;
     if (fromFormat === void 0 && fromPath === void 0) {
       throw new Error("FileAgent.write() needs { format } or { path }");
     }
@@ -4500,7 +4674,7 @@ Write the complete contents of a .${format} file. Reply with the file contents o
   /**
    * Usage of the last write() or read() on this instance. Prefer the per-call
    * `result.usage` under concurrency.
-   * @returns {import('./types').UsageData|null}
+   * @returns {import('../types').UsageData|null}
    */
   getLastUsage() {
     return this._lastFileUsage || null;

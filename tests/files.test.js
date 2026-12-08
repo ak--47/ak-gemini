@@ -11,7 +11,7 @@ import {
 	MIME_TYPES, LEGACY_MIME_TYPES, READ_FORMATS, WRITE_FORMATS, INLINE_LIMIT_BYTES, HTTPS_URI_SUPPORT,
 	writeFormatsFor, UnsupportedFormatError, mimeFromName, toParts, waitForFileActive,
 	pcmToWav, parsePcmMime, wavToPcm
-} from '../files.js';
+} from '../src/files.js';
 
 const DIR = mkdtempSync(join(tmpdir(), 'akg-files-'));
 const fx = (name, content) => { const p = join(DIR, name); writeFileSync(p, content); return p; };
@@ -434,7 +434,7 @@ describe('per-call files option', () => {
 
 describe('ImageGenerator inputImages', () => {
 	let ImageGenerator, buildImageConfig, parseImageResponse;
-	beforeAll(async () => ({ default: ImageGenerator, buildImageConfig, parseImageResponse } = await import('../image-generator.js')));
+	beforeAll(async () => ({ default: ImageGenerator, buildImageConfig, parseImageResponse } = await import('../src/image-generator.js')));
 	const imgResp = { candidates: [{ content: { parts: [{ inlineData: { data: 'AQID', mimeType: 'image/png' } }, { text: 'hi' }] } }], usageMetadata: {} };
 	function gen(opts = {}) {
 		const g = new ImageGenerator({ apiKey: 'k', logLevel: 'silent', ...opts });
@@ -476,7 +476,7 @@ describe('ImageGenerator inputImages', () => {
 
 describe('FileAgent text route', () => {
 	let FileAgent;
-	beforeAll(async () => ({ FileAgent } = await import('../file-agent.js').then(m => ({ FileAgent: m.default }))));
+	beforeAll(async () => ({ FileAgent } = await import('../src/file-agent.js').then(m => ({ FileAgent: m.default }))));
 	function agent(text = 'hello', opts = {}) {
 		const fa = new FileAgent({ apiKey: 'k', logLevel: 'silent', ...opts });
 		const generateContent = jest.fn(async () => resp(text));
@@ -575,7 +575,7 @@ describe('FileAgent text route', () => {
 describe('FileAgent image and audio routes', () => {
 	let FileAgent, DEFAULT_SPEECH_MODEL, resolvePricing, MODEL_PRICING_AS_OF;
 	beforeAll(async () => {
-		const m = await import('../file-agent.js');
+		const m = await import('../src/file-agent.js');
 		FileAgent = m.default; DEFAULT_SPEECH_MODEL = m.DEFAULT_SPEECH_MODEL;
 		({ resolvePricing, MODEL_PRICING_AS_OF } = await import('../index.js'));
 	});
@@ -762,7 +762,7 @@ describe('release minors', () => {
 	const KEY = { apiKey: 'k', logLevel: 'silent' };
 
 	it('FOUND 1: ImageGenerator resolves all path inputs before any upload', async () => {
-		const { default: ImageGenerator } = await import('../image-generator.js');
+		const { default: ImageGenerator } = await import('../src/image-generator.js');
 		const g = new ImageGenerator(KEY);
 		g.genAIClient = { ...stubClient(), models: { generateContent: jest.fn() } };
 		const huge = { data: Buffer.alloc(INLINE_LIMIT_BYTES.gemini + 1), mimeType: 'image/png' };
@@ -771,7 +771,7 @@ describe('release minors', () => {
 	});
 
 	it('FOUND 1: ImageGenerator keeps input order across legacy and path entries', async () => {
-		const { default: ImageGenerator } = await import('../image-generator.js');
+		const { default: ImageGenerator } = await import('../src/image-generator.js');
 		const g = new ImageGenerator(KEY);
 		const generateContent = jest.fn(async () => ({ candidates: [{ content: { parts: [] } }], usageMetadata: {} }));
 		g.genAIClient = { ...stubClient(), models: { generateContent } };
@@ -813,5 +813,65 @@ describe('release minors', () => {
 		const err = await toParts([PNG, PDF], client, { vertexai: false, alwaysUpload: true }).catch(e => e);
 		expect(err.message).toBe('upload broke');
 		expect(err.uploaded).toEqual([expect.objectContaining({ name: 'files/a' })]);
+	});
+});
+
+// ── 3.2.0: @google/genai 3.8 image fields ──
+
+describe('3.2.0 SDK 3.8 image options', () => {
+	let mod, buildImageConfig;
+	beforeAll(async () => {
+		mod = await import('../index.js');
+		({ buildImageConfig } = await import('../src/image-generator.js'));
+	});
+	const GEM = { apiKey: 'k', logLevel: 'silent' };
+	const VTX = { vertexai: true, project: 'p', location: 'global', logLevel: 'silent' };
+	const PNG_B64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2]).toString('base64');
+	const JPEG_B64 = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2]).toString('base64');
+	const reply = (parts) => ({ candidates: [{ content: { parts } }], usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 40, totalTokenCount: 45 } });
+	const stub = (inst, parts) => {
+		const generateContent = jest.fn(async () => reply(parts));
+		inst.genAIClient = { ...stubClient(), models: { generateContent, list: jest.fn(async () => []) } };
+		return generateContent;
+	};
+
+	it('B2/B3: buildImageConfig passes background and task; per-call wins', () => {
+		expect(buildImageConfig({ background: 'TRANSPARENT', task: 'UPSCALE' }, {}).imageConfig)
+			.toEqual({ background: 'TRANSPARENT', task: 'UPSCALE' });
+		expect(buildImageConfig({ background: 'TRANSPARENT' }, { background: 'OPAQUE', task: 'SVG_LAYERING' }).imageConfig)
+			.toEqual({ background: 'OPAQUE', task: 'SVG_LAYERING' });
+		expect(buildImageConfig({ background: null, task: null }, {})).toEqual({ responseModalities: ['IMAGE'] });
+	});
+
+	it('B2/B3: ImageGenerator sends constructor background and task, and per-call overrides', async () => {
+		const gen = new mod.ImageGenerator({ ...GEM, background: 'TRANSPARENT', task: 'UPSCALE' });
+		expect(gen.background).toBe('TRANSPARENT');
+		expect(gen.task).toBe('UPSCALE');
+		const generateContent = stub(gen, [{ inlineData: { data: PNG_B64, mimeType: 'image/png' } }]);
+		await gen.generate('a logo');
+		expect(generateContent.mock.calls[0][0].config.imageConfig).toEqual({ background: 'TRANSPARENT', task: 'UPSCALE' });
+		await gen.generate('a logo', { background: 'OPAQUE' });
+		expect(generateContent.mock.calls[1][0].config.imageConfig).toEqual({ background: 'OPAQUE', task: 'UPSCALE' });
+	});
+
+	it('B3: generate(\'\') sends no text part (UPSCALE 400s when a text part is present)', async () => {
+		const gen = new mod.ImageGenerator({ ...GEM, task: 'UPSCALE', imageSize: '2K' });
+		const generateContent = stub(gen, [{ inlineData: { data: JPEG_B64, mimeType: 'image/jpeg' } }]);
+		await gen.generate('', { inputImages: [{ data: PNG_B64, mimeType: 'image/png' }] });
+		expect(generateContent.mock.calls[0][0].contents[0].parts).toEqual([{ inlineData: { data: PNG_B64, mimeType: 'image/png' } }]);
+		await gen.generate('a logo');
+		expect(generateContent.mock.calls[1][0].contents[0].parts).toEqual([{ text: 'a logo' }]);
+	});
+
+	it('B2: FileAgent image route sends background; task is not a FileAgent option', async () => {
+		const fa = new mod.FileAgent({ ...VTX, background: 'TRANSPARENT', task: 'UPSCALE' });
+		const generateContent = stub(fa, [{ inlineData: { data: PNG_B64, mimeType: 'image/png' } }]);
+		await fa.write('a logo', { format: 'png', task: 'UPSCALE' });
+		expect(generateContent.mock.calls[0][0].config.imageConfig)
+			.toEqual({ background: 'TRANSPARENT', outputMimeType: 'image/png' });
+		const g = new mod.FileAgent(GEM);
+		const gc = stub(g, [{ inlineData: { data: JPEG_B64, mimeType: 'image/jpeg' } }]);
+		await g.write('a logo', { format: 'jpg', background: 'OPAQUE' });
+		expect(gc.mock.calls[0][0].config.imageConfig).toEqual({ background: 'OPAQUE' });
 	});
 });

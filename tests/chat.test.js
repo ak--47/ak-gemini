@@ -222,7 +222,7 @@ describe('Chat', () => {
 
 		it('should auto-init', async () => {
 			const chat = new Chat({ ...BASE_OPTIONS });
-			for await (const event of chat.stream('Hi')) {}
+			for await (const _ of chat.stream('Hi')) {}
 			expect(chat.chatSession).toBeTruthy();
 		});
 

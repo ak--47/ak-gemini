@@ -1,6 +1,6 @@
 # Upgrading ak-gemini
 
-Per-version upgrade notes. For the full list of changes see [CHANGELOG.md](./CHANGELOG.md). For the v1.x → v2.0 rewrite, see [MIGRATION.md](./MIGRATION.md).
+Per-version upgrade notes. For the full list of changes see [CHANGELOG.md](../../CHANGELOG.md). For the v1.x → v2.0 rewrite, see [MIGRATION.md](./MIGRATION.md).
 
 ---
 

@@ -4,9 +4,9 @@
  * top-level sampling option promotion (temperature/topP/topK).
  */
 
-import Chat from '../chat.js';
-import Transformer from '../transformer.js';
-import BaseGemini from '../base.js';
+import Chat from '../src/chat.js';
+import Transformer from '../src/transformer.js';
+import BaseGemini from '../src/base.js';
 
 const apiKey = 'offline-fake-key';
 

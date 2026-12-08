@@ -22,10 +22,10 @@ import { MIME_TYPES, LEGACY_MIME_TYPES, uploadFile, waitForFileActive } from './
 const _warnedRemoteFiles = new Set();
 
 /**
- * @typedef {import('./types').RagAgentOptions} RagAgentOptions
- * @typedef {import('./types').RagResponse} RagResponse
- * @typedef {import('./types').RagStreamEvent} RagStreamEvent
- * @typedef {import('./types').LocalDataEntry} LocalDataEntry
+ * @typedef {import('../types').RagAgentOptions} RagAgentOptions
+ * @typedef {import('../types').RagResponse} RagResponse
+ * @typedef {import('../types').RagStreamEvent} RagStreamEvent
+ * @typedef {import('../types').LocalDataEntry} LocalDataEntry
  */
 
 const DEFAULT_SYSTEM_PROMPT =
@@ -183,7 +183,7 @@ class RagAgent extends BaseGemini {
 	 * @param {string} message - The user's question
 	 * @param {Object} [opts={}] - Per-message options
 	 * @param {Record<string, string>} [opts.labels] - Per-message billing labels
-	 * @param {import('./types').FileInput|import('./types').FileInput[]} [opts.files] - Files sent after the message (strict)
+	 * @param {import('../types').FileInput|import('../types').FileInput[]} [opts.files] - Files sent after the message (strict)
 	 * @returns {Promise<RagResponse>}
 	 */
 	async chat(message, opts = {}) {

@@ -1,8 +1,8 @@
 import { CodeAgent } from '../index.js';
 import { join } from 'node:path';
-import { mkdtemp, rm, writeFile, readdir, readFile, mkdir, stat, realpath } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile, readdir, mkdir, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { BASE_OPTIONS as AUTH_BASE } from './auth-helper.js';
+import { BASE_OPTIONS as AUTH_BASE, itE2E } from './auth-helper.js';
 
 const BASE_OPTIONS = {
 	...AUTH_BASE,
@@ -649,7 +649,7 @@ console.log(pkg.name);
 
 		it('should dispatch execute_code — runs code, returns output', async () => {
 			const agent = makeAgent();
-			const { output, type, data } = await agent._handleToolCall('execute_code', {
+			const { type, data } = await agent._handleToolCall('execute_code', {
 				code: 'console.log("exec")', purpose: 'test'
 			});
 			expect(type).toBe('code_execution');
@@ -794,13 +794,14 @@ console.log(pkg.name);
 			expect(result.exitCode).toBe(0);
 		});
 
-		it('should not crash if onBeforeExecution throws', async () => {
+		it('should deny (not crash) if onBeforeExecution throws', async () => {
 			const agent = makeAgent({
 				onBeforeExecution: async () => { throw new Error('gate boom'); }
 			});
-			// Should proceed with execution when callback throws (not deny)
+			// 3.1.1: a throwing gate is a denial, not an approval
 			const result = await agent._executeCode('console.log("still runs");');
-			expect(result.stdout.trim()).toBe('still runs');
+			expect(result.denied).toBe(true);
+			expect(result.stdout).toBe('');
 		});
 	});
 
@@ -1261,7 +1262,7 @@ console.log(pkg.name);
 			expect(scripts[2].tool).toBe('run_bash');
 		});
 
-		it('should accumulate across multiple chat calls', async () => {
+		itE2E('should accumulate across multiple chat calls (e2e: two multi-round agent turns that execute code)', async () => {
 			const agent = makeAgent({
 				systemPrompt: 'Always use write_and_run_code to answer. Be concise.'
 			});

@@ -1,0 +1,18 @@
+# MEMORY
+
+Running log of shipped work + decisions. Newest first. Update every
+session: what shipped, what was decided, what broke and how it was
+fixed. An entry is an index, not a record: date, what, and a link to
+the file carrying the detail. Capped at ~8,000 words; see AGENTS.md.
+
+## decisions
+
+- 2026-12-08 — Docs split by audience: README (people), docs/consumer/ (agents using ak-gemini; ships in the tarball), AGENTS.md + docs/maintainer/ (agents building it), docs/history/. Source lives in src/. plans/ is local-only; scratch/ holds persistent gitignored probes; tmp/ gets purged.
+- 2026-12-08 — 503 UNAVAILABLE and 529 are retried like 429 (AK's call). 500 is not retried.
+- 2026-12-08 — Agent hooks stay additive (old signatures work); a breaking unified-object signature would need 4.0.0.
+- 2026-12-08 — SpeechConfig.textNormalization not bound: every TTS model returned 400 (sdk-3.8 probe).
+- 2026-12-08 — Labels stay Vertex-only: the Gemini API rejects `labels` with a 400 (measured).
+
+## shipped
+
+- 2026-12-08 — 3.2.0 (3.1.1 was never published; folded in): agent lifecycle onToolCall → onBeforeExecution → onToolResult, @google/genai 3.8 + google-auth-library 11, background/task/serviceTier, 503/529 retry, test tiers + coverage. Base: oxlint + TS7 check + edit hook, full tsconfig coverage, src/ layout, doc overhaul, 9 bug fixes (see CHANGELOG.md 3.1.1). Caching measured: explicit works on 3.x, none on Gemini 4, implicit is best effort (docs/consumer/caching.md).

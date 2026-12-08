@@ -1,5 +1,5 @@
-import { Transformer, Chat, BaseGemini, log } from '../index.js';
-import { BASE_OPTIONS as AUTH_BASE } from './auth-helper.js';
+import { Transformer, Chat, log } from '../index.js';
+import { BASE_OPTIONS as AUTH_BASE, API_KEY_OPTIONS, itIfApiKey } from './auth-helper.js';
 
 const BASE_OPTIONS = {
 	...AUTH_BASE,
@@ -10,11 +10,30 @@ describe('BaseGemini — Shared Behavior', () => {
 
 	// ── Auth ──────────────────────────────────────────────────────────────────
 
-	// API-key-specific tests skipped — repo uses Vertex AI only.
-	describe.skip('Authentication (API-key mode — skipped)', () => {
-		it('should throw on missing API key', () => {});
-		it('should throw on empty string API key', () => {});
-		it('should accept API key via options', () => {});
+	// auth-helper deletes GEMINI_API_KEY from process.env, so the constructor
+	// sees no key unless a test passes one. The constructor checks need no key.
+	describe('Authentication (API-key mode)', () => {
+		it('should throw on missing API key', () => {
+			expect(() => new Chat({ logLevel: 'warn' })).toThrow(/Missing Gemini API key/);
+		});
+
+		it('should throw on empty string API key', () => {
+			expect(() => new Chat({ apiKey: '', logLevel: 'warn' })).toThrow(/Missing Gemini API key/);
+		});
+
+		it('should accept API key via options', () => {
+			const chat = new Chat({ apiKey: 'test-key-not-used', logLevel: 'warn' });
+			expect(chat.apiKey).toBe('test-key-not-used');
+			expect(chat.vertexai).toBe(false);
+		});
+
+		itIfApiKey('should send on the Gemini API with options.apiKey (needs GEMINI_API_KEY in .env)', async () => {
+			const chat = new Chat({ ...API_KEY_OPTIONS, modelName: 'gemini-2.5-flash' });
+			const result = await chat.send('Say hi.');
+			expect(typeof result.text).toBe('string');
+			expect(result.text.length).toBeGreaterThan(0);
+			expect(result.usage.promptTokens).toBeGreaterThan(0);
+		});
 	});
 
 	describe('Authentication (Vertex AI)', () => {
@@ -66,8 +85,9 @@ describe('BaseGemini — Shared Behavior', () => {
 			expect(chat.chatSession).not.toBe(session1);
 		});
 
-		it.skip('should throw on invalid API key (skipped — Vertex mode)', async () => {
-			// Vertex auth uses ADC; apiKey is ignored, so this assertion no longer applies.
+		it('should throw on invalid API key when healthCheck is on (Gemini API)', async () => {
+			const chat = new Chat({ apiKey: 'invalid-key-for-tests', healthCheck: true, logLevel: 'warn' });
+			await expect(chat.init()).rejects.toThrow(/initialization failed/);
 		});
 	});
 
@@ -234,12 +254,12 @@ describe('BaseGemini — Shared Behavior', () => {
 
 	describe('Log Level', () => {
 		it('should accept logLevel "none" as silent', () => {
-			const chat = new Chat({ ...BASE_OPTIONS, logLevel: 'none' });
+			new Chat({ ...BASE_OPTIONS, logLevel: 'none' });
 			expect(log.level).toBe('silent');
 		});
 
 		it('should accept custom logLevel', () => {
-			const chat = new Chat({ ...BASE_OPTIONS, logLevel: 'error' });
+			new Chat({ ...BASE_OPTIONS, logLevel: 'error' });
 			expect(log.level).toBe('error');
 		});
 	});

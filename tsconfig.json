@@ -7,7 +7,7 @@
 		"maxNodeModuleJsDepth": 0,
 		"target": "ESNext",
 		"module": "ESNext",
-		"moduleResolution": "Node",
+		"moduleResolution": "Bundler",
 		"strict": false,
 		"noImplicitAny": false,
 		"strictNullChecks": false,
@@ -15,14 +15,7 @@
 		"allowSyntheticDefaultImports": true,
 		"resolveJsonModule": true,
 		"skipLibCheck": true,
-		"noEmitOnError": false,
-		"baseUrl": ".",
-		"paths": {
-			"*": [
-				"*",
-				"src/*"
-			]
-		}
+		"noEmitOnError": false
 	},
 	"exclude": [
 		"node_modules",
@@ -34,15 +27,8 @@
 	],
 	"include": [
 		"index.js",
-		"base.js",
-		"transformer.js",
-		"chat.js",
-		"message.js",
-		"tool-agent.js",
-		"code-agent.js",
-		"json-helpers.js",
-		"logger.js",
-		"types.d.ts",
-		"rag-agent.js"
+		"src/**/*.js",
+		"scripts/**/*.js",
+		"types.d.ts"
 	]
 }

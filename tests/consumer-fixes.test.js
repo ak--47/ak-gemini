@@ -462,7 +462,6 @@ describe('consumer-fixes (ak-gemini)', () => {
 			const chat = new Chat(vertexOpts);
 			stubChats(chat, seen, 'ok');
 			await chat.init();
-			// eslint-disable-next-line no-empty
 			for await (const _ of chat.stream('hello', { labels: { component: 'streamed' } })) { }
 
 			expect(seen[0].systemInstruction).toBe('You are a canary.');
@@ -508,10 +507,16 @@ describe('consumer-fixes (ak-gemini)', () => {
 			stubGen(msg, jest.fn(async (req) => { seenConfig.push(req.config); return fakeResponse('ok', 1, 1); }));
 			await msg.send('hi');
 
-			expect(seenConfig[0].tools).toEqual([{ googleSearch: {} }]);
 			expect(seenConfig[0].cachedContent).toBe('caches/abc');
-			// #9 — a cache carries its own system instruction; strip it for this call
+			// #9 — a cache carries its own system instruction; strip it for this call.
+			// 3.1.1 C6 — tools too: the API 400s on tools alongside cachedContent.
 			expect(seenConfig[0].systemInstruction).toBeUndefined();
+			expect(seenConfig[0].tools).toBeUndefined();
+
+			msg.cachedContent = null;
+			await msg.send('hi');
+			expect(seenConfig[1].tools).toEqual([{ googleSearch: {} }]);
+			expect(seenConfig[1].systemInstruction).toBe('sys');
 		});
 
 		it('does not attach labels on the non-vertex path', async () => {
@@ -946,6 +951,84 @@ describe('consumer-fixes (ak-gemini)', () => {
 				expect(MODEL_ALIASES['gemini-flash-latest']).toBe('gemini-3.8-flash');
 				expect(MODEL_PRICING_AS_OF).toBe('2026-11-20');
 			});
+		});
+	});
+
+	describe('3.1.1 transient-error retry', () => {
+		const err = (status, statusText, msg) => Object.assign(new Error(msg || JSON.stringify({ error: { code: status, status: statusText } })), { status });
+
+		it('retries 503 UNAVAILABLE and returns the later success', async () => {
+			const msg = new Message({ ...KEY, resourceExhaustedDelay: 1 });
+			const gen = jest.fn()
+				.mockRejectedValueOnce(err(503, 'UNAVAILABLE', '{"error":{"code":503,"message":"This model is currently experiencing high demand.","status":"UNAVAILABLE"}}'))
+				.mockResolvedValueOnce(fakeResponse('ok', 10, 2));
+			stubGen(msg, gen);
+			const r = await msg.send('hi');
+			expect(r.text).toBe('ok');
+			expect(gen).toHaveBeenCalledTimes(2);
+		});
+
+		it('still retries 429', async () => {
+			const msg = new Message({ ...KEY, resourceExhaustedDelay: 1 });
+			const gen = jest.fn().mockRejectedValueOnce(err(429, 'RESOURCE_EXHAUSTED')).mockResolvedValueOnce(fakeResponse('ok', 10, 2));
+			stubGen(msg, gen);
+			await msg.send('hi');
+			expect(gen).toHaveBeenCalledTimes(2);
+		});
+
+		it('does not retry 400, 500 or 404', async () => {
+			for (const [code, st] of [[400, 'INVALID_ARGUMENT'], [500, 'INTERNAL'], [404, 'NOT_FOUND']]) {
+				const msg = new Message({ ...KEY, resourceExhaustedDelay: 1 });
+				const gen = jest.fn().mockRejectedValue(err(code, st));
+				stubGen(msg, gen);
+				await expect(msg.send('hi')).rejects.toMatchObject({ status: code });
+				expect(gen).toHaveBeenCalledTimes(1);
+			}
+		});
+
+		it('gives up after resourceExhaustedRetries and throws the 503', async () => {
+			const msg = new Message({ ...KEY, resourceExhaustedDelay: 1, resourceExhaustedRetries: 2 });
+			const gen = jest.fn().mockRejectedValue(err(503, 'UNAVAILABLE'));
+			stubGen(msg, gen);
+			await expect(msg.send('hi')).rejects.toMatchObject({ status: 503 });
+			expect(gen).toHaveBeenCalledTimes(3);
+		});
+	});
+	describe('3.2.0 @google/genai 3.8', () => {
+		it('A4: retries 529 overloaded like 503', async () => {
+			const msg = new Message({ ...KEY, resourceExhaustedDelay: 1 });
+			const gen = jest.fn()
+				.mockRejectedValueOnce(Object.assign(new Error('{"error":{"code":529,"message":"Overloaded"}}'), { status: 529 }))
+				.mockResolvedValueOnce(fakeResponse('ok', 10, 2));
+			stubGen(msg, gen);
+			const r = await msg.send('hi');
+			expect(r.text).toBe('ok');
+			expect(gen).toHaveBeenCalledTimes(2);
+			expect(msg._is503Error(Object.assign(new Error('x'), { code: 529 }))).toBe(true);
+		});
+
+		it('B1: surfaces usageMetadata.serviceTier per call and on getLastUsage()', async () => {
+			const msg = new Message({ ...KEY });
+			const resp = fakeResponse('ok', 10, 2, 'gemini-3.8-flash');
+			resp.usageMetadata.serviceTier = 'standard';
+			stubGen(msg, jest.fn(async () => resp));
+			const r = await msg.send('hi');
+			expect(r.usage.serviceTier).toBe('standard');
+			expect(msg.getLastUsage().serviceTier).toBe('standard');
+		});
+
+		it('B1: serviceTier is null when absent and takes the last stream round', () => {
+			const chat = new Chat({ ...KEY });
+			chat._resetUsage();
+			const t1 = chat._streamUsage();
+			t1.track({ usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1, totalTokenCount: 2 } });
+			t1.commit();
+			expect(chat.getLastUsage().serviceTier).toBeNull();
+			const t2 = chat._streamUsage();
+			t2.track({ usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1, totalTokenCount: 2, serviceTier: 'flex' } });
+			t2.commit();
+			expect(chat.getLastUsage().serviceTier).toBe('flex');
+			expect(chat.getLastUsage().attempts).toBe(2);
 		});
 	});
 });
