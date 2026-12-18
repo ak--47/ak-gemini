@@ -15,9 +15,9 @@ node --no-warnings --experimental-vm-modules node_modules/jest/bin/jest.js <file
 
 | Script | Runs | Cost |
 |---|---|---|
-| `npm run test:offline` | The six offline suites | Free |
-| `npm run coverage:offline` | The six offline suites, with coverage | Free |
-| `npm run test:live` | The ten live suites, e2e tests skipped | Paid |
+| `npm run test:offline` | The offline suites | Free |
+| `npm run coverage:offline` | The offline suites, with coverage | Free |
+| `npm run test:live` | The live suites, e2e tests skipped | Paid |
 | `npm test` | Every suite (offline + live), e2e tests skipped | Paid |
 | `npm run test:e2e` | Every suite with `AKG_E2E=1`, nothing skipped | Paid, slowest |
 | `npm run coverage` | Every suite with coverage, e2e tests skipped | Paid |
