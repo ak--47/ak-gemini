@@ -10,9 +10,9 @@ declarative classes: `Transformer`, `Chat`, `Message`, `ToolAgent`,
 extend `BaseGemini` (`src/base.js`), which owns auth (Gemini API key or Vertex
 AI with ADC), the chat session, thinking config, retry, usage and cost. ESM
 source in `src/`, a generated CJS bundle (`index.cjs`), hand-written public
-types (`types.d.ts`). It is one of four sibling wrappers (ak-claude, ak-gpt,
-ak-litellm) that keep matching public APIs; check the workspace `CLAUDE.md`
-one level up before adding a public option.
+types (`types.d.ts`). It keeps a public API that matches its sibling
+wrappers; before adding a public option, check `CLAUDE.md` in a sibling
+checkout of ak-ai-wrappers, if present.
 
 ## Three audiences, three doc sets
 
@@ -33,7 +33,7 @@ file under 160 lines; split a page rather than grow it.
 npm run typecheck   # tsc --noEmit, then oxlint (type-aware + TS7 check)
 npm run lint        # oxlint only;  npm run lint:fix applies safe fixes
 npm run build:cjs   # regenerate index.cjs with esbuild
-npm run test:offline  # the six offline suites, free
+npm run test:offline  # memory cap check + the offline suites, free
 npm test            # EVERY suite, including the paid live tier
 ```
 
@@ -120,19 +120,23 @@ TODO/NOTES files or ad-hoc `docs/` subfolders.
 
 ## Memory
 
-**MEMORY.md** at the repo root is the running log of shipped work and
-decisions, read at the start of every session and updated at the end of every
-one. Update it every time you ship: what shipped, what was decided, what broke
-and how it was fixed. Newest first.
+**[MEMORY.md](MEMORY.md)** at the repo root is the running log of shipped
+work and decisions. Newest first. Read it before you change behavior that a
+past decision set, or when a task refers to earlier work. Update it every time
+you ship: what shipped, what was decided, what broke and how it was fixed.
+Open `memory-archive/` only when a task needs history older than the live file.
 
-**MEMORY.md is capped at ~8,000 words, and an entry is an index, not a
+**MEMORY.md is capped at 5,000 words, and an entry is an index, not a
 record** — date, what shipped or was decided, and a link to the spec,
-deliverable, or plan carrying the real detail. Its size is a cost paid every
-session, so a long entry means something didn't get written into the right
-file. When the file passes 8,000 words, sweep it: promote anything durable out
-of the entries about to leave, then move whole entries verbatim, oldest first,
-into `memory-archive/YYYY-MM.md`. Archived entries are never edited or
-rewritten — history moves, it doesn't get summarised.
+deliverable, or plan carrying the real detail. Every agent that reads it pays
+for its size, so a long entry means something didn't get written into the
+right file. When the file passes 5,000 words, sweep it: promote anything
+durable out of the entries about to leave, then move whole entries verbatim,
+oldest first, into `memory-archive/YYYY-MM.md`. Archived entries are never
+edited or rewritten — history moves, it doesn't get summarised.
+
+`scripts/check-memory-cap.mjs` enforces the cap; it runs in
+`npm run test:offline` (`npm run check:memory` alone).
 
 ## Doc map
 

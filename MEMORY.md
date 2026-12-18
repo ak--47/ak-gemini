@@ -3,10 +3,11 @@
 Running log of shipped work + decisions. Newest first. Update every
 session: what shipped, what was decided, what broke and how it was
 fixed. An entry is an index, not a record: date, what, and a link to
-the file carrying the detail. Capped at ~8,000 words; see AGENTS.md.
+the file carrying the detail. Capped at 5,000 words; see AGENTS.md.
 
 ## decisions
 
+- 2026-12-18 — MEMORY.md cap is 5,000 words (was ~8,000) and it is read on demand, not at session start. `scripts/check-memory-cap.mjs` runs in `npm run test:offline`.
 - 2026-12-08 — Docs split by audience: README (people), docs/consumer/ (agents using ak-gemini; ships in the tarball), AGENTS.md + docs/maintainer/ (agents building it), docs/history/. Source lives in src/. plans/ is local-only; scratch/ holds persistent gitignored probes; tmp/ gets purged.
 - 2026-12-08 — 503 UNAVAILABLE and 529 are retried like 429 (AK's call). 500 is not retried.
 - 2026-12-08 — Agent hooks stay additive (old signatures work); a breaking unified-object signature would need 4.0.0.
