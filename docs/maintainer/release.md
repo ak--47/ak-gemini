@@ -19,7 +19,7 @@ done when its command exits 0 or its check holds.
 1. **Typecheck and lint.** `npm run typecheck` (runs `tsc --noEmit`, then
    `oxlint`). Fix the cause of every finding.
 2. **Build.** `npm run build:cjs`. Commit the regenerated `index.cjs`.
-3. **Offline tests.** `npm run test:offline` runs the six offline suites
+3. **Offline tests.** `npm run test:offline` runs the offline suites
    ([testing.md](testing.md#offline-tier-free)). All pass.
 4. **Pack check.** Prove a consumer can install and load the tarball:
    ```bash
