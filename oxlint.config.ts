@@ -12,6 +12,8 @@ export default defineConfig({
 		'scratch/**',
 		'plans/**',
 		'node_modules/**',
+		// Vendored unchanged from setup-planning; edits there, not here.
+		'scripts/check-memory-cap.mjs',
 	],
 	// typeCheck reports TypeScript 7 errors for linted files only. Keep running
 	// `npm run typecheck` (tsc) too: it covers the whole tsconfig project.
