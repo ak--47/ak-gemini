@@ -754,9 +754,9 @@ describe('consumer-fixes (ak-gemini)', () => {
 		afterEach(() => { process.env = { ...savedEnv }; jest.restoreAllMocks(); });
 
 		describe('defaults', () => {
-			it('defaults to gemini-3.8-flash', () => {
-				expect(DEFAULT_MODEL).toBe('gemini-3.8-flash');
-				expect(new Chat({ ...KEY }).modelName).toBe('gemini-3.8-flash');
+			it('defaults to gemini-helium (3.3.0; was gemini-3.8-flash)', () => {
+				expect(DEFAULT_MODEL).toBe('gemini-helium');
+				expect(new Chat({ ...KEY }).modelName).toBe('gemini-helium');
 			});
 
 			it('ImageGenerator defaults to gemini-nano-banana-2.1', () => {
@@ -824,9 +824,9 @@ describe('consumer-fixes (ak-gemini)', () => {
 				expect(level('gemini-9-future', undefined, { thinkingBudget: 512 })).toEqual({ thinkingBudget: 512 });
 			});
 
-			it('still drops thinking config on image models', () => {
-				expect(level('gemini-nano-banana-2.1', 'high')).toBeUndefined();
+			it('drops thinking config on image models outside the table', () => {
 				expect(level('gemini-3.1-flash-image-preview', 'high')).toBeUndefined();
+				expect(level('gemini-3-pro-image', 'high')).toBeUndefined();
 			});
 
 			it('exports the table and a derived THINKING_SUPPORTED_MODELS', () => {

@@ -21,8 +21,8 @@
   cachedTokens: 0,           // subset of promptTokens served from a cache
   totalTokens: 1500,
   attempts: 1,               // API round-trips in this call (agents: one per tool round; Transformer: retries)
-  modelVersion: 'gemini-3.8-flash',  // what the API says it ran
-  requestedModel: 'gemini-3.8-flash',
+  modelVersion: 'gemini-helium',  // what the API says it ran
+  requestedModel: 'gemini-helium',
   timestamp: 1765200000000,
   groundingMetadata: null,   // set when grounding is on
   modelStatus: null,         // e.g. 'DEPRECATED'; ak-gemini warns once

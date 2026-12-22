@@ -67,16 +67,16 @@ Writable formats (`writeFormatsFor(vertexai)`):
 | Kind | Gemini API | Vertex |
 |---|---|---|
 | text | `txt md csv json yaml yml html xml svg` | same |
-| image | `jpg jpeg` | `png jpg jpeg` |
+| image | `png jpg jpeg` | same |
 | audio | `wav` | `wav` |
 
 Anything else throws `UnsupportedFormatError` before any API call.
 
 ## Gotchas
 
-- On the Gemini API, `.png` throws: the API returns JPEG only. Use `.jpg`, or `vertexai: true`.
+- On the Gemini API, image models return JPEG from `generateContent`. Since 3.3.0, a `.png` write there goes through Google's Interactions API, which can return PNG. It sends `store: false` and uses the same retry policy. `personGeneration` returns a 400 on the Gemini API.
 - If the image model returns a different MIME type than requested, or no image, `write()` throws and writes nothing.
-- `background` is model-dependent (see [image-generator.md](./image-generator.md#background-and-task)). `background: 'TRANSPARENT'` needs PNG, so `write()` throws before the call for a `.jpg`/`.jpeg` target. On the Gemini API no format works with it; use Vertex with `.png`, or `ImageGenerator`. `task` is not offered on `FileAgent`; use `ImageGenerator`.
+- `background` is model-dependent (see [image-generator.md](./image-generator.md#background-and-task)). `background: 'TRANSPARENT'` needs PNG, so `write()` throws before the call for a `.jpg`/`.jpeg` target. Write `.png` on either backend (measured with `gemini-nano-banana-3`). `task` is not offered on `FileAgent`; use `ImageGenerator`.
 - Text output: the model is told to reply with file contents only, and one wrapping code fence is stripped. `.json` output that does not parse throws with `err.raw` holding the text.
 - `usage.model` names the model that ran. `getLastUsage()` returns the last call's usage. Speech cost is modelled; image-output cost is not.
 - Stateless: `seed()` warns and does nothing, `estimate()` throws. Image and speech routes ignore `cachedContent`.

@@ -1,5 +1,73 @@
 # Changelog
 
+## 3.3.0 — unreleased
+
+`gemini-helium` becomes the default model, FileAgent writes `.png` on the
+Gemini API, and Nano Banana 3 / 2.1 take `effort`. Measured live on
+2026-12-21 (Vertex `global` and the Gemini API).
+
+### Changed
+
+- **Default model `gemini-3.8-flash` → `gemini-helium`** (`DEFAULT_MODEL`,
+  every text class and FileAgent text). Google lists Helium as the upgrade for
+  3.8 Flash, 3.6 Flash and `gemini-4-hydrogen`; from 2027-01-01 it costs the
+  same as 3.8 Flash ($1.50 / $7.50 per 1M). Served on Vertex `global` and `us`;
+  `us-central1` and `eu` return 404. **Breaking for explicit caching on the
+  default model:** Helium has implicit caching only, so `createCache()` returns
+  400 on Vertex and 404 on the Gemini API. Pass
+  `modelName: 'gemini-3.8-flash'` to keep explicit caching. 3.8 Flash and
+  Hydrogen stay supported.
+- With no `effort`, Helium thinks at its default level, `high`.
+
+### Added
+
+- `gemini-helium` in `THINKING_CAPABILITIES`: `minimal` to `xhigh`, no
+  `thinkingBudget`. Vertex returns 400 for a budget ("Use thinking level
+  instead"), so ak-gemini translates a budget to a level, as on Gemini 4.
+- `gemini-helium` in `MODEL_PRICING` ($1.50 / $7.50 / $0.075 cached) and the
+  alias `gemini-4-helium` → `gemini-helium` (Gemini API only; Vertex 404s it).
+- **`FileAgent.write()` writes `.png` on the Gemini API.** `generateContent`
+  there returns JPEG and the SDK rejects `outputMimeType`, so `.png` goes
+  through the Interactions API (`response_format.mime_type: 'image/png'`,
+  `store: false`). Measured: NB3 and NB2.1 return real PNGs, and NB3 with
+  `background: 'TRANSPARENT'` returns RGBA. Before 3.3.0, `.png` on the
+  Gemini API threw `UnsupportedFormatError`, and `background: 'TRANSPARENT'`
+  had no usable format there. `.jpg` still uses `generateContent`.
+- **`effort` on `ImageGenerator`** for `gemini-nano-banana-3` and
+  `gemini-nano-banana-2.1`: sent as `thinkingConfig.thinkingLevel` (only the
+  level; `includeThoughts` is not sent). They accept `minimal`, `medium`,
+  `high`; `low` and `xhigh` return 400, so `low` → `medium` and `xhigh`/`max`
+  → `high`.
+
+### Fixed
+
+- `clampThinkingLevel` mapped a level the model skips inside its range (`low`
+  on Nano Banana) to the model's highest level. It now moves up to the next
+  accepted level. Results for gap-free ranges are unchanged.
+
+### Measured, docs only
+
+- Vertex `gemini-nano-banana-3` now honours `background` (`TRANSPARENT`
+  returns an RGBA PNG); on 2026-12-08 only the Gemini API did.
+- NB3 returns `image/jpeg` by default on both backends.
+- ak-gemini does not send `cacheControl` (new in the SDK, Vertex only), so
+  implicit caching stays at the platform default (on).
+
+### Dependencies
+
+- `@google/genai` ^3.8.0 → **^3.12.0**. 3.9 to 3.12 add mostly Interactions,
+  Live and Agents API surface; nothing breaking for `generateContent`. The
+  only new `generateContent` surface is `cacheControl` (Vertex only; not
+  exposed, so implicit caching stays on) and `MediaProcessing.AUTO` (Helium
+  already defaults to it for video).
+
+### Tests
+
+- Live suite (2026-12-22, Vertex `global` + Gemini API key): 17 suites,
+  771 passed, 3 skipped (the e2e tier, off by default). Three tests added
+  after that run (Gemini API PNG via Interactions, ImageGenerator `effort`
+  on NB3) were run on their own and pass.
+
 ## 3.2.0 — 2026-12-08
 
 Hardening, a consistent agent lifecycle, @google/genai 3.8, and a docs

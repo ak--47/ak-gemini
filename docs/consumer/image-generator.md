@@ -25,7 +25,7 @@ const edited = await gen.generate('Make the sky stormy', { inputImages: ['./out/
 
 ## Options
 
-Shared options: [shared-options.md](./shared-options.md). Default `modelName`: `'gemini-nano-banana-2.1'`. No system prompt. Sampling, safety, thinking and `labels` are not sent to image models.
+Shared options: [shared-options.md](./shared-options.md). Default `modelName`: `'gemini-nano-banana-2.1'`. No system prompt. Sampling, safety and `labels` are not sent to image models. `effort` is sent as `thinkingLevel` on `gemini-nano-banana-3` and `gemini-nano-banana-2.1` only: they accept `minimal`, `medium` and `high`; `low` becomes `medium` ([models-and-effort.md](./models-and-effort.md)). These models think by default; thinking tokens bill and show in `usage.thoughtsTokens`.
 
 | Option | Type | Default | Note |
 |---|---|---|---|
@@ -50,7 +50,7 @@ Shared options: [shared-options.md](./shared-options.md). Default `modelName`: `
 
 ## Background and task
 
-Both are model-dependent. Measured 2026-12-08: only `gemini-nano-banana-3` on the Gemini API honours them. The default model and the other image models return 400 ("not supported by this model"); Vertex `gemini-2.5-flash-image` accepts and ignores them. ak-gemini passes them through and lets the API error surface.
+Both are model-dependent. Measured 2026-12-08: only `gemini-nano-banana-3` on the Gemini API honours them. The default model and the other image models return 400 ("not supported by this model"); Vertex `gemini-2.5-flash-image` accepts and ignores them. Measured 2026-12-21: Vertex `gemini-nano-banana-3` now honours `background` too (`TRANSPARENT` returns an RGBA PNG). ak-gemini passes them through and lets the API error surface.
 
 ```javascript
 const gen = new ImageGenerator({ modelName: 'gemini-nano-banana-3' });
@@ -62,6 +62,7 @@ await gen.generate('A flat city skyline', { task: 'SVG_LAYERING' });      // ima
 - `UPSCALE` rejects any text part: pass `''` as the prompt. `imageSize` must be `'2K'`, `'4K'` or `'8K'`.
 - `SVG_LAYERING` returns two images; check each `mimeType` before `save()`.
 - `gemini-nano-banana-3` has no published price: `usage.estimatedCost` is `null`.
+- `gemini-nano-banana-3` returns `image/jpeg` unless `background: 'TRANSPARENT'` is set. For a PNG on any backend, use [FileAgent](./file-agent.md) with a `.png` path.
 
 ## Gotchas
 

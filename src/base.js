@@ -30,11 +30,12 @@ const DEFAULT_THINKING_CONFIG = {
 const DEFAULT_MAX_OUTPUT_TOKENS = 50_000;
 
 /**
- * Default generative model. gemini-3.8-flash is served on Vertex `global` (the
- * SDK default location) and `us`, NOT on `us-central1` — region-pinned callers
- * must pass `modelName` or `location: 'global'`.
+ * Default generative model (since 3.3.0; was gemini-3.8-flash). gemini-helium is
+ * served on Vertex `global` (the SDK default location) and `us`, NOT on
+ * `us-central1` (404, measured 2026-12-21) — region-pinned callers must pass `modelName` or
+ * `location: 'global'`. It has implicit caching only: `createCache()` 400s.
  */
-const DEFAULT_MODEL = 'gemini-3.8-flash';
+const DEFAULT_MODEL = 'gemini-helium';
 
 /**
  * API version for the Gemini Developer API. @google/genai 3.0 moved its default

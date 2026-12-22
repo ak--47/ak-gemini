@@ -498,7 +498,8 @@ var WRITE_FORMATS = Object.freeze({
   text: Object.freeze(["txt", "md", "csv", "json", "yaml", "yml", "html", "xml", "svg"]),
   image: Object.freeze({
     vertex: Object.freeze(["png", "jpg", "jpeg"]),
-    gemini: Object.freeze(["jpg", "jpeg"])
+    // png goes through the Interactions API on the Gemini API (3.3.0).
+    gemini: Object.freeze(["png", "jpg", "jpeg"])
   }),
   audio: Object.freeze(["wav"])
 });
@@ -521,10 +522,6 @@ var UnsupportedFormatError = class extends Error {
     if (direction === "write") {
       supported = writeFormatsFor(vertexai);
       message = `Cannot write ${shown}. ${who} (${vertexai ? "Vertex" : "Gemini API"}) writes: ${supported.map((f) => "." + f).join(" ")}`;
-      if (!vertexai && WRITE_FORMATS.image.vertex.includes(format) && !WRITE_FORMATS.image.gemini.includes(format)) {
-        const extra = WRITE_FORMATS.image.vertex.filter((f) => !WRITE_FORMATS.image.gemini.includes(f));
-        message += ` The Gemini API writes images as ${WRITE_FORMATS.image.gemini.map((f) => "." + f).join(" ")} only; Vertex also writes ${extra.map((f) => "." + f).join(" ")}.`;
-      }
     } else {
       supported = [...READ_FORMATS];
       message = `Cannot read ${shown}. ak-gemini reads: ${supported.join(" ")}`;
@@ -737,7 +734,11 @@ var THINKING_LEVEL_ORDER = ["minimal", "low", "medium", "high", "xhigh"];
 var LEVELS_LOW_HIGH = ["low", "medium", "high"];
 var LEVELS_LOW_XHIGH = ["low", "medium", "high", "xhigh"];
 var LEVELS_MINIMAL_HIGH = ["minimal", "low", "medium", "high"];
+var LEVELS_MINIMAL_XHIGH = ["minimal", "low", "medium", "high", "xhigh"];
+var LEVELS_IMAGE = ["minimal", "medium", "high"];
 var THINKING_CAPABILITIES = [
+  { pattern: /^gemini-(4-)?helium$/, levels: LEVELS_MINIMAL_XHIGH, budget: false },
+  { pattern: /^gemini-nano-banana-(3|2\.1)$/, levels: LEVELS_IMAGE, budget: false },
   { pattern: /^gemini-4-(neon|hydrogen)$/, levels: LEVELS_LOW_XHIGH, budget: false },
   { pattern: /^gemini-4-(carbon|argon)$/, levels: LEVELS_LOW_HIGH, budget: false },
   { pattern: /^gemini-3\.[78]-flash$/, levels: LEVELS_LOW_HIGH, budget: true },
@@ -766,8 +767,7 @@ function clampThinkingLevel(requested, accepted) {
   if (requested === "max") return accepted[accepted.length - 1];
   if (accepted.includes(requested) || !THINKING_LEVEL_ORDER.includes(requested)) return requested;
   const idx = THINKING_LEVEL_ORDER.indexOf(requested);
-  const lowest = THINKING_LEVEL_ORDER.indexOf(accepted[0]);
-  return idx < lowest ? accepted[0] : accepted[accepted.length - 1];
+  return accepted.find((l) => THINKING_LEVEL_ORDER.indexOf(l) > idx) ?? accepted[accepted.length - 1];
 }
 
 // src/pricing.js
@@ -792,6 +792,10 @@ var MODEL_PRICING = {
   },
   "gemini-4-neon": { input: 3, output: 15, cachedInput: 0.15 },
   "gemini-4-hydrogen": { input: 1.5, output: 7.5, cachedInput: 0.075 },
+  // Gemini Helium (stable, Dec 2026). Google's upgrade path for 4-hydrogen and
+  // 3.8/3.6 Flash. Implicit caching only; no prompt-size tiers. Read from the
+  // model page 2026-12-21 (the rest of the table is as of MODEL_PRICING_AS_OF).
+  "gemini-helium": { input: 1.5, output: 7.5, cachedInput: 0.075 },
   // Gemini 3.x stable
   // 3.8, 3.7 and 3.6 Flash share one rate card, including the promo window that
   // runs through 2026-12-31 before doubling on 2027-01-01.
@@ -882,7 +886,9 @@ var MODEL_PRICING = {
 var MODEL_ALIASES = {
   "gemini-flash-latest": "gemini-3.8-flash",
   "gemini-pro-latest": "gemini-3.1-pro-preview",
-  "gemini-flash-lite-latest": "gemini-3.5-flash-lite"
+  "gemini-flash-lite-latest": "gemini-3.5-flash-lite",
+  // Gemini API only (Vertex 404s it); the API echoes `gemini-helium`.
+  "gemini-4-helium": "gemini-helium"
 };
 function _applyIntroPricing(entry, at) {
   if (!entry?.intro) return entry;
@@ -948,7 +954,7 @@ var DEFAULT_THINKING_CONFIG = {
   thinkingBudget: 0
 };
 var DEFAULT_MAX_OUTPUT_TOKENS = 5e4;
-var DEFAULT_MODEL = "gemini-3.8-flash";
+var DEFAULT_MODEL = "gemini-helium";
 var DEFAULT_GEMINI_API_VERSION = "v1beta";
 var BaseGemini = class {
   /**
@@ -4254,6 +4260,57 @@ function parseImageResponse(result) {
   }
   return { images, text: text || null };
 }
+function partToInteractionContent(part) {
+  if (typeof part?.text === "string") return { type: "text", text: part.text };
+  const src = part?.inlineData || part?.fileData;
+  if (!src) throw new Error(`Cannot send this part to the Interactions API (keys: ${Object.keys(part || {}).join(", ") || "none"}).`);
+  const mime = String(src.mimeType || "");
+  const type = mime.startsWith("image/") ? "image" : mime.startsWith("audio/") ? "audio" : mime.startsWith("video/") ? "video" : "document";
+  return part.inlineData ? { type, data: src.data, mime_type: src.mimeType } : { type, uri: src.fileUri, mime_type: src.mimeType };
+}
+function buildImageInteraction(defaults, overrides, { model, message, mimeType }) {
+  const aspectRatio = overrides.aspectRatio || defaults.aspectRatio;
+  const imageSize = overrides.imageSize || defaults.imageSize;
+  const personGeneration = overrides.personGeneration || defaults.personGeneration;
+  const background = overrides.background || defaults.background;
+  const responseFormat = { type: "image", mime_type: mimeType };
+  if (aspectRatio) responseFormat.aspect_ratio = aspectRatio;
+  if (imageSize) responseFormat.image_size = imageSize;
+  if (background) responseFormat.background = String(background).toLowerCase();
+  const parts = typeof message === "string" ? [{ text: message }] : message;
+  return {
+    model,
+    store: false,
+    input: parts.map(partToInteractionContent),
+    response_format: responseFormat,
+    // Gemini API returns 400 for person_generation; passed through like generateContent's.
+    ...personGeneration && { generation_config: { image_config: { person_generation: personGeneration } } }
+  };
+}
+function interactionToImageResponse(interaction) {
+  const parts = [];
+  const img = interaction?.output_image;
+  if (img?.data) parts.push({ inlineData: { data: img.data, mimeType: img.mime_type } });
+  if (interaction?.output_text) parts.push({ text: interaction.output_text });
+  const status = interaction?.status;
+  const u = interaction?.usage || {};
+  return {
+    modelVersion: interaction?.model || null,
+    candidates: [{
+      content: { role: "model", parts },
+      ...status && status !== "completed" && { finishReason: String(status).toUpperCase() },
+      ...interaction?.errors?.[0]?.message && { finishMessage: interaction.errors[0].message }
+    }],
+    usageMetadata: {
+      promptTokenCount: u.total_input_tokens || 0,
+      candidatesTokenCount: u.total_output_tokens || 0,
+      thoughtsTokenCount: u.total_thought_tokens || 0,
+      cachedContentTokenCount: u.total_cached_tokens || 0,
+      totalTokenCount: u.total_tokens || 0,
+      serviceTier: interaction?.service_tier || null
+    }
+  };
+}
 var ImageGenerator = class extends base_default {
   /**
    * @param {import('../types.d.ts').ImageGeneratorOptions} [options={}]
@@ -4285,12 +4342,18 @@ var ImageGenerator = class extends base_default {
     this._initialized = true;
   }
   /**
-   * Build a FRESH config — Gemini image models reject safetySettings/temp/topK/topP/thinkingConfig.
-   * Do NOT spread this.chatConfig.
+   * Build a FRESH config — Gemini image models reject safetySettings/temp/topK/topP.
+   * Do NOT spread this.chatConfig. `effort` reaches the model as thinkingLevel
+   * only on models in THINKING_CAPABILITIES (Nano Banana 3 / 2.1); BaseGemini
+   * drops it for the others. includeThoughts is not sent: thought parts can
+   * carry draft images.
    * @private
    */
   _buildConfig(overrides = {}) {
-    return buildImageConfig(this, overrides);
+    const config = buildImageConfig(this, overrides);
+    const thinkingLevel = this.chatConfig.thinkingConfig?.thinkingLevel;
+    if (thinkingLevel) config.thinkingConfig = { thinkingLevel };
+    return config;
   }
   /**
    * Generate one or more images from a text prompt.
@@ -4550,11 +4613,16 @@ Write the complete contents of a .${format} file. Reply with the file contents o
   async _writeImage(prompt, format, opts) {
     const wanted = WRITE_MIME_TYPES[format];
     const { message, uploaded } = await this._buildUserParts(prompt, opts.files);
-    const config = {
-      ...buildImageConfig(this, { ...opts, task: void 0 }, { outputMimeType: this.vertexai ? wanted : void 0 }),
-      ...this._labelsConfig(opts.labels)
-    };
-    const result = await this._generate(this.imageModel, message, config);
+    let result;
+    if (!this.vertexai && wanted === "image/png") {
+      result = await this._generateImageInteraction(message, opts, wanted);
+    } else {
+      const config = {
+        ...buildImageConfig(this, { ...opts, task: void 0 }, { outputMimeType: this.vertexai ? wanted : void 0 }),
+        ...this._labelsConfig(opts.labels)
+      };
+      result = await this._generate(this.imageModel, message, config);
+    }
     const usage = { ...this._usageFromResponse(result, 1, this.imageModel), files: uploaded };
     const { images, text } = parseImageResponse(result);
     if (images.length === 0) {
@@ -4613,7 +4681,7 @@ Write the complete contents of a .${format} file. Reply with the file contents o
   // ── Helpers ──────────────────────────────────────────────────────────────
   /**
    * `background: 'TRANSPARENT'` needs PNG output. A JPEG target cannot succeed:
-   * the Gemini API returns PNG (a MIME mismatch after billing) and Vertex 400s.
+   * both backends 400 or return PNG (a MIME mismatch after billing).
    * Runs before any API call.
    * @param {string} format
    * @param {string|null|undefined} background
@@ -4621,8 +4689,7 @@ Write the complete contents of a .${format} file. Reply with the file contents o
    */
   _checkBackground(format, background) {
     if (String(background || "").toUpperCase() !== "TRANSPARENT" || format === "png") return;
-    const pngOk = writeFormatsFor(this.vertexai).includes("png");
-    throw new Error(pngOk ? `FileAgent.write(): background 'TRANSPARENT' needs PNG output. Write .png, not .${format}.` : `FileAgent.write(): background 'TRANSPARENT' needs PNG output, and FileAgent on the Gemini API writes images as ${WRITE_FORMATS.image.gemini.map((f) => "." + f).join("/")} only, so no format works. Use Vertex with .png, or ImageGenerator (returns image/png).`);
+    throw new Error(`FileAgent.write(): background 'TRANSPARENT' needs PNG output. Write .png, not .${format}.`);
   }
   /**
    * Decide the output format from `format` and/or `path`. Runs before any API
@@ -4670,6 +4737,25 @@ Write the complete contents of a .${format} file. Reply with the file contents o
       contents: [{ role: "user", parts }],
       config
     }));
+  }
+  /**
+   * One image through the Interactions API (Gemini API PNG writes), converted to
+   * the generateContent response shape. The Interactions client retries 408,
+   * 409, 429 and 5xx on its own; that is turned off so _withRetry's policy
+   * (429/503/529 only) is the only one. Labels are Vertex-only, so none are sent.
+   * @param {string|any[]} message - text or Part[]
+   * @param {Record<string, any>} opts - per-call write options
+   * @param {string} mimeType
+   * @private
+   */
+  async _generateImageInteraction(message, opts, mimeType) {
+    const params = buildImageInteraction(this, opts, { model: this.imageModel, message, mimeType });
+    const client = await this._ensureClient();
+    const interaction = await this._withRetry(() => client.interactions.create(
+      params,
+      { retries: { strategy: "none" } }
+    ));
+    return interactionToImageResponse(interaction);
   }
   /**
    * Usage of the last write() or read() on this instance. Prefer the per-call

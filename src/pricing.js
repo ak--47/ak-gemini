@@ -55,6 +55,10 @@ const MODEL_PRICING = {
 	},
 	'gemini-4-neon': { input: 3.00, output: 15.00, cachedInput: 0.15 },
 	'gemini-4-hydrogen': { input: 1.50, output: 7.50, cachedInput: 0.075 },
+	// Gemini Helium (stable, Dec 2026). Google's upgrade path for 4-hydrogen and
+	// 3.8/3.6 Flash. Implicit caching only; no prompt-size tiers. Read from the
+	// model page 2026-12-21 (the rest of the table is as of MODEL_PRICING_AS_OF).
+	'gemini-helium': { input: 1.50, output: 7.50, cachedInput: 0.075 },
 	// Gemini 3.x stable
 	// 3.8, 3.7 and 3.6 Flash share one rate card, including the promo window that
 	// runs through 2026-12-31 before doubling on 2027-01-01.
@@ -130,7 +134,9 @@ const MODEL_PRICING = {
 const MODEL_ALIASES = {
 	'gemini-flash-latest': 'gemini-3.8-flash',
 	'gemini-pro-latest': 'gemini-3.1-pro-preview',
-	'gemini-flash-lite-latest': 'gemini-3.5-flash-lite'
+	'gemini-flash-lite-latest': 'gemini-3.5-flash-lite',
+	// Gemini API only (Vertex 404s it); the API echoes `gemini-helium`.
+	'gemini-4-helium': 'gemini-helium'
 };
 
 /**

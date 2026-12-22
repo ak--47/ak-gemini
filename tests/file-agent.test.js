@@ -1,7 +1,8 @@
 /**
  * @fileoverview LIVE (paid) tests for the 3.1.0 file primitives.
- * Vertex `global` for most cases (3.8-flash and TTS are not served in
- * us-central1), plus the Gemini API for the upload and JPEG paths.
+ * Vertex `global` for most cases (the default text model and TTS are not
+ * served in us-central1), plus the Gemini API for the upload, JPEG and
+ * Interactions-API PNG paths.
  * Keep this file small: every case is a real API call.
  */
 
@@ -148,6 +149,17 @@ describe('FileAgent.write (live)', () => {
 		expect(readFileSync(out).subarray(0, 4).toString('hex')).toBe('89504e47');
 		expect(r.usage.model).toBe('gemini-nano-banana-2.1');
 	}, 120000);
+
+	it('png (Gemini API) goes through the Interactions API; NB3 TRANSPARENT writes RGBA', async () => {
+		// generateContent on the Gemini API returns JPEG only; 3.3.0 routes .png to interactions.create.
+		const r = await new FileAgent({ ...GEM, imageModel: 'gemini-nano-banana-3' })
+			.write('A flat red apple icon, isolated.', { format: 'png', imageSize: '1K', background: 'TRANSPARENT' });
+		costs.push(r.usage.estimatedCost);
+		expect(r.data.subarray(0, 4).toString('hex')).toBe('89504e47');
+		expect(r.data[25]).toBe(6); // PNG colour type 6 = RGBA
+		expect(r.usage.modelVersion).toBe('gemini-nano-banana-3');
+		expect(r.usage.responseTokens).toBeGreaterThan(0);
+	}, 180000);
 
 	it('jpg (Gemini API) writes JPEG bytes', async () => {
 		const r = await new FileAgent(GEM).write('A photo of a blue coffee mug on a wooden desk.', { format: 'jpg' });

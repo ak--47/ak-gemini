@@ -46,8 +46,8 @@ The per-call `files` option (`src/files.js`) and `FileAgent`
 
 | Route | Model option | Default | Notes |
 |---|---|---|---|
-| Text | `modelName` | `gemini-3.8-flash` | Appends a "file contents only" instruction; strips one wrapping code fence; `json` uses JSON mode and the error carries `.raw` on a parse failure. |
-| Image | `imageModel` | `gemini-nano-banana-2.1` | Gemini API returns `image/jpeg` and the SDK rejects `outputMimeType`, so it writes `jpg/jpeg` only. Vertex sends `outputMimeType`; png and jpeg work, webp is a 400. Returned MIME differs from requested: throw, write nothing. |
+| Text | `modelName` | `gemini-helium` | Appends a "file contents only" instruction; strips one wrapping code fence; `json` uses JSON mode and the error carries `.raw` on a parse failure. |
+| Image | `imageModel` | `gemini-nano-banana-2.1` | Gemini API `generateContent` returns `image/jpeg` and the SDK rejects `outputMimeType`, so `.png` there goes through `interactions.create` (`response_format.mime_type`, `store: false`, SDK retries off) and `interactionToImageResponse` converts the result. Vertex sends `outputMimeType`; png and jpeg work, webp is a 400. Returned MIME differs from requested: throw, write nothing. |
 | Audio | `speechModel` | `gemini-3.8-flash-tts`, voice `Kore` | 3.8 TTS returns a full `audio/wav`; 3.1 preview returns `audio/l16; rate=...`. Every part becomes PCM, then one `pcmToWav`. Multi-speaker needs `speechMetadata.speaker` on every text part. |
 
 Format and path are validated before any call. `usage.model` names the model

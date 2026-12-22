@@ -81,7 +81,8 @@ const WRITE_FORMATS = Object.freeze({
 	text: Object.freeze(['txt', 'md', 'csv', 'json', 'yaml', 'yml', 'html', 'xml', 'svg']),
 	image: Object.freeze({
 		vertex: Object.freeze(['png', 'jpg', 'jpeg']),
-		gemini: Object.freeze(['jpg', 'jpeg'])
+		// png goes through the Interactions API on the Gemini API (3.3.0).
+		gemini: Object.freeze(['png', 'jpg', 'jpeg'])
 	}),
 	audio: Object.freeze(['wav'])
 });
@@ -122,10 +123,6 @@ class UnsupportedFormatError extends Error {
 		if (direction === 'write') {
 			supported = writeFormatsFor(vertexai);
 			message = `Cannot write ${shown}. ${who} (${vertexai ? 'Vertex' : 'Gemini API'}) writes: ${supported.map(f => '.' + f).join(' ')}`;
-			if (!vertexai && WRITE_FORMATS.image.vertex.includes(format) && !WRITE_FORMATS.image.gemini.includes(format)) {
-				const extra = WRITE_FORMATS.image.vertex.filter(f => !WRITE_FORMATS.image.gemini.includes(f));
-				message += ` The Gemini API writes images as ${WRITE_FORMATS.image.gemini.map(f => '.' + f).join(' ')} only; Vertex also writes ${extra.map(f => '.' + f).join(' ')}.`;
-			}
 		} else {
 			supported = [...READ_FORMATS];
 			message = `Cannot read ${shown}. ak-gemini reads: ${supported.join(' ')}`;

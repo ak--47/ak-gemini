@@ -26,7 +26,8 @@ const DEFAULT_IMAGE_MODEL = 'gemini-nano-banana-2.1';
 
 /**
  * Build a FRESH image-generation config. Gemini image models reject
- * safetySettings/temp/topK/topP/thinkingConfig, so this never spreads chatConfig.
+ * safetySettings/temp/topK/topP, so this never spreads chatConfig. Thinking is
+ * added by the caller (ImageGenerator._buildConfig) for models that take it.
  * @param {{ aspectRatio?: string|null, imageSize?: string|null, personGeneration?: string|null, background?: string|null, task?: string|null, includeText?: boolean }} defaults
  * @param {{ aspectRatio?: string, imageSize?: string, personGeneration?: string, background?: string, task?: string, includeText?: boolean }} [overrides]
  * @param {{ outputMimeType?: string }} [extra] - `outputMimeType` is Vertex-only
@@ -76,6 +77,90 @@ export function parseImageResponse(result) {
 	return { images, text: text || null };
 }
 
+// ── Interactions API (Gemini API PNG output) ─────────────────────────────────
+// On the Gemini API, generateContent returns image/jpeg and the SDK rejects
+// `outputMimeType`. The Interactions API takes `response_format.mime_type`, so
+// FileAgent sends `.png` writes there (measured 2026-12-21: NB3 and NB2.1 return
+// image/png, inline and Files API inputs both work).
+
+/**
+ * Converts one generateContent Part to an Interactions input content block.
+ * @param {any} part - `{ text }`, `{ inlineData }` or `{ fileData }`
+ * @returns {import('@google/genai').Interactions.Content}
+ */
+export function partToInteractionContent(part) {
+	if (typeof part?.text === 'string') return { type: 'text', text: part.text };
+	const src = part?.inlineData || part?.fileData;
+	if (!src) throw new Error(`Cannot send this part to the Interactions API (keys: ${Object.keys(part || {}).join(', ') || 'none'}).`);
+	const mime = String(src.mimeType || '');
+	/** @type {'image'|'audio'|'video'|'document'} */
+	const type = mime.startsWith('image/') ? 'image' : mime.startsWith('audio/') ? 'audio' : mime.startsWith('video/') ? 'video' : 'document';
+	return part.inlineData
+		? { type, data: src.data, mime_type: src.mimeType }
+		: { type, uri: src.fileUri, mime_type: src.mimeType };
+}
+
+/**
+ * Builds `interactions.create()` params for one image. Mirrors buildImageConfig:
+ * same defaults/overrides precedence. `background` is lowercased because the
+ * Interactions API rejects 'TRANSPARENT'. `task` and `includeText` are not
+ * mapped. `store: false` keeps the interaction off Google's servers.
+ * @param {{ aspectRatio?: string|null, imageSize?: string|null, personGeneration?: string|null, background?: string|null }} defaults
+ * @param {{ aspectRatio?: string, imageSize?: string, personGeneration?: string, background?: string }} overrides
+ * @param {{ model: string, message: string|any[], mimeType: string }} request
+ * @returns {import('@google/genai').Interactions.InteractionCreateParams.CreateModelInteractionParamsNonStreaming}
+ */
+export function buildImageInteraction(defaults, overrides, { model, message, mimeType }) {
+	const aspectRatio = overrides.aspectRatio || defaults.aspectRatio;
+	const imageSize = overrides.imageSize || defaults.imageSize;
+	const personGeneration = overrides.personGeneration || defaults.personGeneration;
+	const background = overrides.background || defaults.background;
+	/** @type {import('@google/genai').Interactions.ImageResponseFormat} */
+	const responseFormat = { type: 'image', mime_type: mimeType };
+	if (aspectRatio) responseFormat.aspect_ratio = aspectRatio;
+	if (imageSize) responseFormat.image_size = imageSize;
+	if (background) responseFormat.background = String(background).toLowerCase();
+	const parts = typeof message === 'string' ? [{ text: message }] : message;
+	return {
+		model, store: false, input: parts.map(partToInteractionContent), response_format: responseFormat,
+		// Gemini API returns 400 for person_generation; passed through like generateContent's.
+		...(personGeneration && { generation_config: { image_config: { person_generation: personGeneration } } })
+	};
+}
+
+/**
+ * Converts an Interaction to the generateContent response shape that
+ * parseImageResponse and _usageFromResponse read. A status other than
+ * 'completed' becomes `finishReason`; the first error message becomes
+ * `finishMessage`.
+ * @param {any} interaction
+ * @returns {Record<string, any>}
+ */
+export function interactionToImageResponse(interaction) {
+	const parts = [];
+	const img = interaction?.output_image;
+	if (img?.data) parts.push({ inlineData: { data: img.data, mimeType: img.mime_type } });
+	if (interaction?.output_text) parts.push({ text: interaction.output_text });
+	const status = interaction?.status;
+	const u = interaction?.usage || {};
+	return {
+		modelVersion: interaction?.model || null,
+		candidates: [{
+			content: { role: 'model', parts },
+			...(status && status !== 'completed' && { finishReason: String(status).toUpperCase() }),
+			...(interaction?.errors?.[0]?.message && { finishMessage: interaction.errors[0].message })
+		}],
+		usageMetadata: {
+			promptTokenCount: u.total_input_tokens || 0,
+			candidatesTokenCount: u.total_output_tokens || 0,
+			thoughtsTokenCount: u.total_thought_tokens || 0,
+			cachedContentTokenCount: u.total_cached_tokens || 0,
+			totalTokenCount: u.total_tokens || 0,
+			serviceTier: interaction?.service_tier || null
+		}
+	};
+}
+
 export default class ImageGenerator extends BaseGemini {
 
 	/**
@@ -118,12 +203,18 @@ export default class ImageGenerator extends BaseGemini {
 	}
 
 	/**
-	 * Build a FRESH config — Gemini image models reject safetySettings/temp/topK/topP/thinkingConfig.
-	 * Do NOT spread this.chatConfig.
+	 * Build a FRESH config — Gemini image models reject safetySettings/temp/topK/topP.
+	 * Do NOT spread this.chatConfig. `effort` reaches the model as thinkingLevel
+	 * only on models in THINKING_CAPABILITIES (Nano Banana 3 / 2.1); BaseGemini
+	 * drops it for the others. includeThoughts is not sent: thought parts can
+	 * carry draft images.
 	 * @private
 	 */
 	_buildConfig(overrides = {}) {
-		return buildImageConfig(this, overrides);
+		const config = buildImageConfig(this, overrides);
+		const thinkingLevel = this.chatConfig.thinkingConfig?.thinkingLevel;
+		if (thinkingLevel) config.thinkingConfig = { thinkingLevel };
+		return config;
 	}
 
 	/**

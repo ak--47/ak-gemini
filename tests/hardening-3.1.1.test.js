@@ -587,10 +587,10 @@ describe('hardening 3.1.1 (offline)', () => {
 	});
 
 	describe('F7 FileAgent background TRANSPARENT needs PNG', () => {
-		it('Gemini API: TRANSPARENT has no valid write format', async () => {
+		it('Gemini API: TRANSPARENT with .jpg throws and names .png (png works since 3.3.0)', async () => {
 			const a = new FileAgent({ ...KEY, background: 'TRANSPARENT' });
 			a.genAIClient.models.generateContent = jest.fn();
-			await expect(a.write('a fox', { format: 'jpg' })).rejects.toThrow(/png.*Gemini API|Gemini API.*png/i);
+			await expect(a.write('a fox', { format: 'jpg' })).rejects.toThrow("background 'TRANSPARENT' needs PNG output. Write .png, not .jpg.");
 			expect(a.genAIClient.models.generateContent).not.toHaveBeenCalled();
 		});
 

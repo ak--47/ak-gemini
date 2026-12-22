@@ -22,7 +22,7 @@ const chat = new Chat({ vertexai: true, location: 'global' });
 ```
 
 - **Project.** Order: `project` option, `GOOGLE_CLOUD_PROJECT`, then discovery from ADC on the first API call (gcloud config, credentials file, or the GCE / Cloud Run / GKE metadata server). The constructor does not throw when no project is set. The first call throws `Vertex AI requires a project ID and none could be found...` if discovery fails.
-- **Location.** Order: `location` option, `GOOGLE_CLOUD_LOCATION`, then the SDK default. Set `'global'`. `gemini-3.8-flash` (the default model) and the Gemini 4 models are served from `global` and `us` only; `us-central1` returns 404. Exception: the default `Embedding` model `gemini-embedding-001` is served from `us-central1` only; see [embedding.md](./embedding.md).
+- **Location.** Order: `location` option, `GOOGLE_CLOUD_LOCATION`, then the SDK default. Set `'global'`. `gemini-helium` (the default model), `gemini-3.8-flash` and the Gemini 4 models are served from `global` and `us` only; `us-central1` returns 404. Exception: the default `Embedding` model `gemini-embedding-001` is served from `us-central1` only; see [embedding.md](./embedding.md).
 - **Credentials locally.** Run `gcloud auth application-default login`. On GCP, the attached service account is used.
 - **Service-account key.** Pass `googleAuthOptions`:
 

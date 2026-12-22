@@ -47,10 +47,10 @@ describe('formats and UnsupportedFormatError', () => {
 		expect(err).toBeInstanceOf(Error);
 	});
 
-	it('explains the Gemini API image limit when a Vertex-only image format is asked for', () => {
-		const err = new UnsupportedFormatError('png', 'write', { vertexai: false, who: 'FileAgent' });
-		expect(err.message).toContain('FileAgent (Gemini API) writes:');
-		expect(err.message).toContain('The Gemini API writes images as .jpg .jpeg only; Vertex also writes .png.');
+	it('writes the same image formats on both backends (png via Interactions on the Gemini API, 3.3.0)', () => {
+		expect(writeFormatsFor(false)).toEqual(writeFormatsFor(true));
+		const err = new UnsupportedFormatError('webp', 'write', { vertexai: false, who: 'FileAgent' });
+		expect(err.message).toBe('Cannot write ".webp". FileAgent (Gemini API) writes: .txt .md .csv .json .yaml .yml .html .xml .svg .png .jpg .jpeg .wav');
 		expect(err.supported).toEqual(writeFormatsFor(false));
 	});
 
@@ -66,7 +66,7 @@ describe('formats and UnsupportedFormatError', () => {
 		expect(LEGACY_MIME_TYPES['.docx']).toBe('application/vnd.openxmlformats-officedocument.wordprocessingml.document');
 		expect(READ_FORMATS).toContain('.pdf');
 		expect(READ_FORMATS).not.toContain('.doc');
-		expect(WRITE_FORMATS.image.gemini).toEqual(['jpg', 'jpeg']);
+		expect(WRITE_FORMATS.image.gemini).toEqual(['png', 'jpg', 'jpeg']);
 		expect(WRITE_FORMATS.image.vertex).toEqual(['png', 'jpg', 'jpeg']);
 		expect(INLINE_LIMIT_BYTES).toEqual({ gemini: 100_000_000, vertex: 256_000_000 });
 		expect(HTTPS_URI_SUPPORT).toEqual({ gemini: true, vertex: true });
@@ -613,10 +613,43 @@ describe('FileAgent image and audio routes', () => {
 		expect(j.generateContent.mock.calls[0][0].config.imageConfig.outputMimeType).toBe('image/jpeg');
 	});
 
-	it('png on the Gemini API throws before any call', async () => {
+	it('png on the Gemini API goes through the Interactions API with mime_type image/png', async () => {
 		const { fa, generateContent } = agent(GEM, []);
-		await expect(fa.write('x', { format: 'png' })).rejects.toBeInstanceOf(UnsupportedFormatError);
+		const create = jest.fn(async () => ({
+			status: 'completed', model: 'gemini-nano-banana-2.1', service_tier: 'standard',
+			output_image: { type: 'image', data: PNG_B64, mime_type: 'image/png' },
+			usage: { total_input_tokens: 7, total_output_tokens: 1120, total_thought_tokens: 500, total_cached_tokens: 0, total_tokens: 1627 }
+		}));
+		fa.genAIClient.interactions = { create };
+		const out = join(DIR, 'img', 'mug.png');
+		const r = await fa.write('a mug', { path: out, aspectRatio: '16:9', imageSize: '2K', background: 'TRANSPARENT', files: [PNG] });
 		expect(generateContent).not.toHaveBeenCalled();
+		const [params, reqOpts] = create.mock.calls[0];
+		expect(params).toEqual({
+			model: 'gemini-nano-banana-2.1', store: false,
+			input: [{ type: 'text', text: 'a mug' }, { type: 'image', data: readFileSync(PNG).toString('base64'), mime_type: 'image/png' }],
+			response_format: { type: 'image', mime_type: 'image/png', aspect_ratio: '16:9', image_size: '2K', background: 'transparent' }
+		});
+		expect(reqOpts).toEqual({ retries: { strategy: 'none' } });
+		expect(readFileSync(out).equals(Buffer.from(PNG_B64, 'base64'))).toBe(true);
+		expect(r).toMatchObject({ format: 'png', mimeType: 'image/png', text: null });
+		expect(r.usage).toMatchObject({ promptTokens: 7, responseTokens: 1120, thoughtsTokens: 500, totalTokens: 1627, modelVersion: 'gemini-nano-banana-2.1', serviceTier: 'standard' });
+	});
+
+	it('png on the Gemini API names a non-completed status and writes nothing', async () => {
+		const { fa } = agent(GEM, []);
+		fa.genAIClient.interactions = { create: jest.fn(async () => ({ status: 'failed', errors: [{ message: 'blocked' }], usage: {} })) };
+		const out = join(DIR, 'img', 'failed.png');
+		await expect(fa.write('x', { path: out })).rejects.toThrow(/no image \(FAILED\)\. blocked/);
+		expect(existsSync(out)).toBe(false);
+	});
+
+	it('jpg on the Gemini API still uses generateContent', async () => {
+		const { fa, generateContent } = agent(GEM, [{ inlineData: { data: JPEG_B64, mimeType: 'image/jpeg' } }]);
+		fa.genAIClient.interactions = { create: jest.fn() };
+		await fa.write('x', { format: 'jpg' });
+		expect(generateContent).toHaveBeenCalledTimes(1);
+		expect(fa.genAIClient.interactions.create).not.toHaveBeenCalled();
 	});
 
 	it('throws and writes nothing when the returned MIME differs or is missing', async () => {

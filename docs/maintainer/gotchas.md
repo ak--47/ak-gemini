@@ -45,8 +45,8 @@ takes a budget.
   `thinkingLevel` or `thinkingBudget`.
 - A rejected level clamps to the nearest accepted one. `max` means the highest
   accepted level.
-- `minimal` is a 400 on 3.7/3.8-flash and every Gemini 4 model.
-- `xhigh` is native only on `gemini-4-neon` and `gemini-4-hydrogen`.
+- `minimal` is a 400 on 3.7/3.8-flash and every Gemini 4 model. Nano Banana 3/2.1 take minimal, medium, high only.
+- `xhigh` is native only on `gemini-helium`, `gemini-4-neon` and `gemini-4-hydrogen`.
 - A model not in the table gets the config unchanged, except names matching
   `image|banana|tts|live|transcribe|embedding|omni`, which drop it.
 - When Google ships a new model family, probe it and add a row. The 2.6/2.7
@@ -64,7 +64,7 @@ takes a budget.
 
 ## Vertex region: `global` or `us`, not `us-central1`
 
-`gemini-3.8-flash` (the default model) and all Gemini 4 models are served from
+`gemini-helium` (the default model), 3.8-flash and all Gemini 4 models are served from
 Vertex `global` and `us` only. `us-central1` returns 404. ak-gemini sends no
 location unless the caller sets `location` or `GOOGLE_CLOUD_LOCATION`, so the
 SDK default applies. `tests/auth-helper.js` defaults the live tests to `global`.
