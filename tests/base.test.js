@@ -215,8 +215,9 @@ describe('BaseGemini — Shared Behavior', () => {
 		it('should ignore thinkingConfig on unsupported models', () => {
 			const chat = new Chat({
 				...BASE_OPTIONS,
-				// image models reject thinkingConfig; unknown text models now pass it through
-				modelName: 'gemini-nano-banana-2.1',
+				// image models outside THINKING_CAPABILITIES reject thinkingConfig
+				// (Nano Banana 3 / 2.1 take levels since 3.3.0); unknown text models pass it through
+				modelName: 'gemini-3.1-flash-image',
 				thinkingConfig: { thinkingBudget: 500 }
 			});
 			expect(chat.chatConfig.thinkingConfig).toBeUndefined();

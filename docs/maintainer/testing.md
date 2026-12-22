@@ -94,7 +94,7 @@ The live tier runs on Vertex AI by default.
   `GEMINI_API_KEY`, `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION` from
   `process.env`, so every test passes auth explicitly via `BASE_OPTIONS`
   (Vertex) or `API_KEY_OPTIONS` (Gemini API).
-- Use `global` (or `us`). The default model `gemini-3.8-flash` returns 404 on
+- Use `global` (or `us`). The default model `gemini-helium` returns 404 on
   `us-central1`.
 
 ### Gemini API key

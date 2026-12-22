@@ -87,6 +87,15 @@ describe('ImageGenerator', () => {
 			expect(config.responseModalities).toEqual(['IMAGE', 'TEXT']);
 		});
 
+		it('should send effort as thinkingLevel only on Nano Banana 3 / 2.1 (3.3.0)', () => {
+			const nb3 = new ImageGenerator({ ...BASE_OPTIONS, modelName: 'gemini-nano-banana-3', effort: 'low' });
+			expect(nb3._buildConfig().thinkingConfig).toEqual({ thinkingLevel: 'medium' });
+			const nb21 = new ImageGenerator({ ...BASE_OPTIONS, effort: 'xhigh' });
+			expect(nb21._buildConfig().thinkingConfig).toEqual({ thinkingLevel: 'high' });
+			const other = new ImageGenerator({ ...BASE_OPTIONS, modelName: 'gemini-3.1-flash-image', effort: 'high' });
+			expect(other._buildConfig().thinkingConfig).toBeUndefined();
+		});
+
 		it('should nest aspectRatio under imageConfig', () => {
 			const g = new ImageGenerator({ ...BASE_OPTIONS, aspectRatio: '16:9' });
 			const config = g._buildConfig();
@@ -201,6 +210,13 @@ describe('ImageGenerator', () => {
 	// ── generate() — real API ────────────────────────────────────────────────
 
 	describe('generate() — real API call', () => {
+		it('should accept effort on gemini-nano-banana-3 (sent as thinkingLevel)', async () => {
+			const g = new ImageGenerator({ ...BASE_OPTIONS, location: 'global', modelName: 'gemini-nano-banana-3', effort: 'minimal', imageSize: '1K' });
+			const result = await g.generate('A blue dot on a white background.');
+			expect(result.images.length).toBeGreaterThan(0);
+			expect(result.usage.modelVersion).toBe('gemini-nano-banana-3');
+		}, 120000);
+
 		it('should generate at least one image from a text prompt', async () => {
 			// Preview image models only serve generateContent from the `global`
 			// Vertex location — regional endpoints 404.

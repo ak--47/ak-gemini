@@ -28,7 +28,7 @@ Vertex AI: pass `vertexai: true`. The project comes from `project`,
 new Message({ vertexai: true, location: 'global' });
 ```
 
-The default model, `gemini-3.8-flash`, is served on Vertex from `global` and
+The default model, `gemini-helium`, is served on Vertex from `global` and
 `us`, not `us-central1`. The default `Embedding` model, `gemini-embedding-001`,
 is the reverse: `us-central1` only.
 

@@ -119,9 +119,9 @@ export interface UsageData {
   totalTokens: number;
   /** API round-trips. Transformer: send attempts (2+ = retries). Agents: model rounds in the turn. */
   attempts: number;
-  /** Actual model that responded (e.g., 'gemini-3.8-flash-001') */
+  /** Actual model that responded (e.g., 'gemini-helium') */
   modelVersion: string | null;
-  /** Model you requested (e.g., 'gemini-3.8-flash') */
+  /** Model you requested (e.g., 'gemini-helium') */
   requestedModel: string;
   timestamp: number;
   groundingMetadata?: GroundingMetadata | null;
@@ -232,7 +232,7 @@ export type ServiceTier = 'STANDARD' | 'FLEX' | 'PRIORITY';
 // ── Constructor Options ──────────────────────────────────────────────────────
 
 export interface BaseGeminiOptions {
-  /** Gemini model to use (default: 'gemini-3.8-flash'; on Vertex served from `global`/`us`, not `us-central1`) */
+  /** Gemini model to use (default: 'gemini-helium' since 3.3.0, was 'gemini-3.8-flash'; on Vertex served from `global`/`us`, not `us-central1`) */
   modelName?: string;
   /** System prompt for the model (null or false to disable) */
   systemPrompt?: string | null | false;
@@ -400,13 +400,20 @@ export type ImageTask = 'UPSCALE' | 'SVG_LAYERING';
 export type PersonGeneration = 'ALLOW_ALL' | 'ALLOW_ADULT' | 'ALLOW_NONE';
 
 export interface ImageGeneratorOptions extends BaseGeminiOptions {
+  /**
+   * Sent as `thinkingConfig.thinkingLevel` (nothing else from thinkingConfig) on
+   * gemini-nano-banana-3 and gemini-nano-banana-2.1 only. They accept minimal,
+   * medium and high: `low` becomes medium, `xhigh`/`max` become high. Ignored with
+   * a warning on other image models.
+   */
+  effort?: EffortLevel | null;
   /** Default aspect ratio for generated images */
   aspectRatio?: ImageAspectRatio;
   /** Default output resolution (see ImageSize; support depends on the model) */
   imageSize?: ImageSize;
   /** Default people-generation policy */
   personGeneration?: PersonGeneration;
-  /** Default background mode. Model-dependent: on 2026-12-08 only gemini-nano-banana-3 on the Gemini API honoured it; other models 400 or ignore it. */
+  /** Default background mode. Model-dependent: gemini-nano-banana-3 honours it on both backends (Vertex since 2026-12-21); other models 400 or ignore it. */
   background?: ImageBackground;
   /** Default image task. Model-dependent, same limits as `background`. */
   task?: ImageTask;
@@ -926,7 +933,11 @@ export declare class ImageGenerator extends BaseGemini {
 // ── FileAgent ────────────────────────────────────────────────────────────────
 
 export interface FileAgentOptions extends BaseGeminiOptions {
-  /** Image model for .png/.jpg/.jpeg (default: 'gemini-nano-banana-2.1') */
+  /**
+   * Image model for .png/.jpg/.jpeg (default: 'gemini-nano-banana-2.1'). On the Gemini API a
+   * .png write goes through the Interactions API (store: false), because generateContent
+   * there returns JPEG only.
+   */
   imageModel?: string;
   /** TTS model for .wav (default: 'gemini-3.8-flash-tts') */
   speechModel?: string;

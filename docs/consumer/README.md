@@ -1,4 +1,4 @@
-# ak-gemini consumer docs (3.2.0)
+# ak-gemini consumer docs (3.3.0)
 
 ak-gemini wraps Google's `@google/genai` SDK in nine task-shaped classes: JSON transformation, chat, one-off messages, tool-calling agents, a code-running agent, document Q&A, embeddings, image generation, and file read/write. Every class handles auth, retries on 429, 503 and 529, usage accounting and cost estimates. Read this page, pick a class, then read only that class's page and the topic pages it links.
 
@@ -22,7 +22,7 @@ new Message();                                   // Gemini API: reads GEMINI_API
 new Message({ vertexai: true, location: 'global' }); // Vertex: project from GOOGLE_CLOUD_PROJECT or ADC
 ```
 
-A missing API key throws in the constructor. On Vertex, set `location: 'global'` (or `GOOGLE_CLOUD_LOCATION=global`): the default model `gemini-3.8-flash` returns 404 in `us-central1`. `Embedding` is the exception: its default model needs `us-central1` ([embedding.md](./embedding.md)). A `.env` file is loaded on import. Details: [auth.md](./auth.md).
+A missing API key throws in the constructor. On Vertex, set `location: 'global'` (or `GOOGLE_CLOUD_LOCATION=global`): the default model `gemini-helium` returns 404 in `us-central1`. `Embedding` is the exception: its default model needs `us-central1` ([embedding.md](./embedding.md)). A `.env` file is loaded on import. Details: [auth.md](./auth.md).
 
 ## Pick a class
 

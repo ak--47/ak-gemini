@@ -6,7 +6,7 @@ Every class extends `BaseGemini`. These constructor options and methods exist on
 
 | Option | Type | Default | Note |
 |---|---|---|---|
-| `modelName` | string | `'gemini-3.8-flash'` | `Embedding`: `'gemini-embedding-001'`. `ImageGenerator`: `'gemini-nano-banana-2.1'`. See [models-and-effort.md](./models-and-effort.md) |
+| `modelName` | string | `'gemini-helium'` (3.3.0; was `'gemini-3.8-flash'`) | `Embedding`: `'gemini-embedding-001'`. `ImageGenerator`: `'gemini-nano-banana-2.1'`. See [models-and-effort.md](./models-and-effort.md) |
 | `systemPrompt` | string \| null \| false | per class | `null` or `false` sends no system instruction. Defaults are listed on each class page |
 | `apiKey` | string | `GEMINI_API_KEY` | Gemini API only. Missing and not Vertex: the constructor throws |
 | `vertexai` | boolean | `false` | Use Vertex AI. See [auth.md](./auth.md) |

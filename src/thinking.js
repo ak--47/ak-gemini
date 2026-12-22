@@ -18,6 +18,9 @@ const THINKING_LEVEL_ORDER = ['minimal', 'low', 'medium', 'high', 'xhigh'];
 const LEVELS_LOW_HIGH = ['low', 'medium', 'high'];
 const LEVELS_LOW_XHIGH = ['low', 'medium', 'high', 'xhigh'];
 const LEVELS_MINIMAL_HIGH = ['minimal', 'low', 'medium', 'high'];
+const LEVELS_MINIMAL_XHIGH = ['minimal', 'low', 'medium', 'high', 'xhigh'];
+// Nano Banana 3 / 2.1: `low` and `xhigh` return 400 (measured 2026-12-21, both backends).
+const LEVELS_IMAGE = ['minimal', 'medium', 'high'];
 
 /**
  * Per-model thinking support, first match wins.
@@ -26,11 +29,14 @@ const LEVELS_MINIMAL_HIGH = ['minimal', 'low', 'medium', 'high'];
  *
  * Measured live on Vertex 2026-11-19: the API returns a 400 for a level or a
  * budget the model does not accept ("Thinking level is unsupported",
- * "Thinking budget is not supported for this model"). Image / live / tts
- * variants intentionally excluded.
+ * "Thinking budget is not supported for this model"). Helium and the Nano
+ * Banana 3 / 2.1 rows were measured on both backends 2026-12-21. Other image,
+ * live and tts variants are intentionally excluded.
  * @type {Array<{ pattern: RegExp, levels: string[]|null, budget: boolean }>}
  */
 const THINKING_CAPABILITIES = [
+	{ pattern: /^gemini-(4-)?helium$/, levels: LEVELS_MINIMAL_XHIGH, budget: false },
+	{ pattern: /^gemini-nano-banana-(3|2\.1)$/, levels: LEVELS_IMAGE, budget: false },
 	{ pattern: /^gemini-4-(neon|hydrogen)$/, levels: LEVELS_LOW_XHIGH, budget: false },
 	{ pattern: /^gemini-4-(carbon|argon)$/, levels: LEVELS_LOW_HIGH, budget: false },
 	{ pattern: /^gemini-3\.[78]-flash$/, levels: LEVELS_LOW_HIGH, budget: true },
@@ -76,7 +82,9 @@ function thinkingCapabilities(modelName) {
 /**
  * Maps a requested thinking level (or `max`) to one the model accepts.
  * A level below the model's range clamps up to its lowest level; a level above
- * clamps down to its highest. `max` always means the highest accepted level.
+ * clamps down to its highest; a level inside the range that the model skips
+ * (`low` on Nano Banana 3) moves up to the next accepted level. `max` always
+ * means the highest accepted level.
  * @param {string} requested - an EFFORT_LEVELS value
  * @param {string[]|null} accepted - levels the model accepts; null = unknown model, pass through
  * @returns {string}
@@ -86,8 +94,7 @@ function clampThinkingLevel(requested, accepted) {
 	if (requested === 'max') return accepted[accepted.length - 1];
 	if (accepted.includes(requested) || !THINKING_LEVEL_ORDER.includes(requested)) return requested;
 	const idx = THINKING_LEVEL_ORDER.indexOf(requested);
-	const lowest = THINKING_LEVEL_ORDER.indexOf(accepted[0]);
-	return idx < lowest ? accepted[0] : accepted[accepted.length - 1];
+	return accepted.find(l => THINKING_LEVEL_ORDER.indexOf(l) > idx) ?? accepted[accepted.length - 1];
 }
 
 export { EFFORT_LEVELS, THINKING_LEVEL_ORDER, THINKING_CAPABILITIES, THINKING_SUPPORTED_MODELS, NO_THINKING_MODELS, budgetToThinkingLevel, thinkingCapabilities, clampThinkingLevel };

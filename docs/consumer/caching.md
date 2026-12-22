@@ -5,7 +5,7 @@ Two kinds. Both show up as `usage.cachedTokens` and both are priced into `estima
 | | Explicit | Implicit |
 |---|---|---|
 | How | `createCache()` + `useCache()` (or `cachedContent`) | automatic; nothing to call |
-| Models | Gemini 3.x and 2.5. **Not Gemini 4**: `createCache()` returns a 400 | wherever Google applies it |
+| Models | Gemini 3.x and 2.5. **Not Gemini 4 or `gemini-helium`** (the default since 3.3.0): `createCache()` returns a 400 | wherever Google applies it. ak-gemini never turns it off: it does not send `cacheControl` |
 | Guaranteed? | yes, until the TTL expires | no |
 | Extra cost | storage per token-hour (not modelled by ak-gemini) | none |
 
@@ -19,8 +19,9 @@ Two kinds. Both show up as `usage.cachedTokens` and both are priced into `estima
 | `gemini-4-hydrogen`, explicit | both | 400 "Explicit caching is not supported" |
 | `gemini-3.8-flash`, implicit | both | 0 cached tokens on 6 repeat calls |
 | `gemini-4-hydrogen`, implicit | both | one run: about 12,250 cached tokens per call ($0.0028 vs $0.0221); another run: 0 |
+| `gemini-helium`, explicit (2026-12-21) | Vertex: 400 "does not support explicit context caching"; Gemini API: 404 | |
 
-For a dependable discount on a large repeated prefix, use explicit caching on a 3.x model. Treat implicit hits as a bonus.
+For a dependable discount on a large repeated prefix, use explicit caching on a 3.x model: pass `modelName: 'gemini-3.8-flash'`, because the default model has no explicit caching. Treat implicit hits as a bonus.
 
 ## Explicit caching
 

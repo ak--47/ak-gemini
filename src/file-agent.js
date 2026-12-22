@@ -19,7 +19,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, extname } from 'node:path';
 import BaseGemini from './base.js';
 import { WRITE_FORMATS, writeFormatsFor, UnsupportedFormatError, pcmToWav, parsePcmMime, wavToPcm } from './files.js';
-import { buildImageConfig, parseImageResponse } from './image-generator.js';
+import { buildImageConfig, parseImageResponse, buildImageInteraction, interactionToImageResponse } from './image-generator.js';
 import { extractJSON } from './json-helpers.js';
 import log from './logger.js';
 
@@ -173,12 +173,19 @@ class FileAgent extends BaseGemini {
 	async _writeImage(prompt, format, opts) {
 		const wanted = WRITE_MIME_TYPES[format];
 		const { message, uploaded } = await this._buildUserParts(prompt, opts.files);
-		// outputMimeType is Vertex-only; the SDK rejects it on the Gemini API.
-		const config = {
-			...buildImageConfig(this, { ...opts, task: undefined }, { outputMimeType: this.vertexai ? wanted : undefined }),
-			...this._labelsConfig(opts.labels)
-		};
-		const result = await this._generate(this.imageModel, message, config);
+		let result;
+		if (!this.vertexai && wanted === 'image/png') {
+			// Gemini API: generateContent returns JPEG and the SDK rejects outputMimeType,
+			// so PNG goes through the Interactions API (response_format.mime_type).
+			result = await this._generateImageInteraction(message, opts, wanted);
+		} else {
+			// outputMimeType is Vertex-only; the SDK rejects it on the Gemini API.
+			const config = {
+				...buildImageConfig(this, { ...opts, task: undefined }, { outputMimeType: this.vertexai ? wanted : undefined }),
+				...this._labelsConfig(opts.labels)
+			};
+			result = await this._generate(this.imageModel, message, config);
+		}
 		const usage = { ...this._usageFromResponse(result, 1, this.imageModel), files: uploaded };
 		const { images, text } = parseImageResponse(result);
 		if (images.length === 0) {
@@ -247,7 +254,7 @@ class FileAgent extends BaseGemini {
 
 	/**
 	 * `background: 'TRANSPARENT'` needs PNG output. A JPEG target cannot succeed:
-	 * the Gemini API returns PNG (a MIME mismatch after billing) and Vertex 400s.
+	 * both backends 400 or return PNG (a MIME mismatch after billing).
 	 * Runs before any API call.
 	 * @param {string} format
 	 * @param {string|null|undefined} background
@@ -255,10 +262,7 @@ class FileAgent extends BaseGemini {
 	 */
 	_checkBackground(format, background) {
 		if (String(background || '').toUpperCase() !== 'TRANSPARENT' || format === 'png') return;
-		const pngOk = writeFormatsFor(this.vertexai).includes('png');
-		throw new Error(pngOk
-			? `FileAgent.write(): background 'TRANSPARENT' needs PNG output. Write .png, not .${format}.`
-			: `FileAgent.write(): background 'TRANSPARENT' needs PNG output, and FileAgent on the Gemini API writes images as ${WRITE_FORMATS.image.gemini.map(f => '.' + f).join('/')} only, so no format works. Use Vertex with .png, or ImageGenerator (returns image/png).`);
+		throw new Error(`FileAgent.write(): background 'TRANSPARENT' needs PNG output. Write .png, not .${format}.`);
 	}
 
 	/**
@@ -306,6 +310,25 @@ class FileAgent extends BaseGemini {
 		return this._withRetry(async () => (await this._ensureClient()).models.generateContent({
 			model, contents: [{ role: 'user', parts }], config
 		}));
+	}
+
+	/**
+	 * One image through the Interactions API (Gemini API PNG writes), converted to
+	 * the generateContent response shape. The Interactions client retries 408,
+	 * 409, 429 and 5xx on its own; that is turned off so _withRetry's policy
+	 * (429/503/529 only) is the only one. Labels are Vertex-only, so none are sent.
+	 * @param {string|any[]} message - text or Part[]
+	 * @param {Record<string, any>} opts - per-call write options
+	 * @param {string} mimeType
+	 * @private
+	 */
+	async _generateImageInteraction(message, opts, mimeType) {
+		const params = buildImageInteraction(this, opts, { model: this.imageModel, message, mimeType });
+		const client = await this._ensureClient();
+		const interaction = await this._withRetry(() => client.interactions.create(
+			params, { retries: { strategy: 'none' } }
+		));
+		return interactionToImageResponse(interaction);
 	}
 
 	/**
