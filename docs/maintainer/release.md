@@ -40,7 +40,7 @@ done when its command exits 0 or its check holds.
    not.
 6. **Live suite, once.** `npm test` with the Vertex env from
    [testing.md](testing.md#environment). Record pass, fail and skip counts in
-   the CHANGELOG entry or MEMORY.md. Investigate every failure; a 429, 503 or 529
+   the CHANGELOG entry. Investigate every failure; a 429, 503 or 529
    flake gets one re-run of that file.
 7. **Pricing.** If any model was added or a rate may have moved, run the audit
    in [pricing.md](pricing.md#auditing-the-table).
@@ -51,4 +51,5 @@ done when its command exits 0 or its check holds.
    it when the version is already bumped). Update any version string in
    `docs/consumer/`.
 10. **Publish.** `npm publish`. `prepublishOnly` re-runs typecheck and build.
-11. **MEMORY.md.** Add the newest-first entry for the release.
+11. **MEMORY.md: no entry for the release.** Git tags and the CHANGELOG hold the release history. Add an
+    entry only for a decision and its reason, or a lesson git does not show.

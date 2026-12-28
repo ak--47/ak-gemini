@@ -46,3 +46,6 @@ build
 .idea
 *.sublime-project
 *.sublime-workspace
+
+# research/ is local only: sensitive data, raw files, scratch work (ak-repo-setup)
+/research/

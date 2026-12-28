@@ -24,3 +24,6 @@ coverage/*
 # Claude Code runtime state
 .claude/scheduled_tasks.lock
 .claude/settings.local.json
+
+# research/ is local only: sensitive data, raw files, scratch work (ak-repo-setup)
+/research/
