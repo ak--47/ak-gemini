@@ -122,7 +122,7 @@ Read the maintainer doc for the area before you change it.
 | [docs/consumer/README.md](docs/consumer/README.md) | checking what consumers are told, or updating it after an API change |
 | `CHANGELOG.md` | finding when and why a behaviour changed |
 
-<!-- ak-repo-setup:plans v2 -->
+<!-- ak-repo-setup:plans v3 -->
 ## Plans
 
 Specs, plans, research notes and working context go in `plans/`, not in root files or an ad-hoc `docs/` folder. One file
@@ -134,7 +134,7 @@ Specs, plans, research notes and working context go in `plans/`, not in root fil
 - `plans/` is local only (gitignored).
 <!-- /ak-repo-setup:plans -->
 
-<!-- ak-repo-setup:todo v2 -->
+<!-- ak-repo-setup:todo v3 -->
 ## TODO
 
 [TODO.md](TODO.md) holds small tasks for later: each fits in one session and needs no plan. Newest first, one
@@ -142,7 +142,7 @@ Specs, plans, research notes and working context go in `plans/`, not in root fil
 becomes a plan in `plans/active/`.
 <!-- /ak-repo-setup:todo -->
 
-<!-- ak-repo-setup:memory v2 -->
+<!-- ak-repo-setup:memory v3 -->
 ## Memory
 
 [MEMORY.md](MEMORY.md) says why this repo is the way it is. Git says what changed. Never write the same thing in both.
@@ -157,7 +157,7 @@ becomes a plan in `plans/active/`.
   before each commit.
 <!-- /ak-repo-setup:memory -->
 
-<!-- ak-repo-setup:guardrails v2 -->
+<!-- ak-repo-setup:guardrails v3 -->
 ## Guardrails
 
 - No AI attribution in any commit, tag, PR, issue or release: no Co-Authored-By trailer for an AI tool, no
